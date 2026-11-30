@@ -8,6 +8,7 @@ import time
 import urllib.parse as up
 
 from fauteuil.catalogue.metadata import add
+from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
 from fauteuil.media.index import managed_downloads
 from fauteuil.media.library import embedded_youtube_id, local_catalogue, video_metadata
 from fauteuil.storage.database import connect, db
@@ -153,7 +154,7 @@ def playlist_entries(profile, ident):
             progress=progress.get(local_id) or progress.get(entry["id"]),
             finished=entry["id"] in completed or local_id in completed,
         )
-    result["items"] = entries
+    result["items"] = [classify_video(entry) for entry in entries]
     result["filtered"] = (
         max(0, result["total"] - len(entries)) if result["loaded_at"] else 0
     )
@@ -232,6 +233,10 @@ def load_playlist(profile, ident, refresh=False):
                                 "title": title,
                                 "duration": duration,
                                 "channel": sn.get("channelTitle", "YouTube"),
+                                **youtube_metadata(
+                                    category_id=sn.get("categoryId"),
+                                    tags=sn.get("tags"),
+                                ),
                                 "thumbnail": thumbs.get(
                                     "high", thumbs.get("medium", {})
                                 ).get(
@@ -292,6 +297,10 @@ def load_playlist(profile, ident, refresh=False):
                             or entry.get("uploader", "YouTube"),
                             "thumbnail": f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg",
                             "position": position,
+                            **youtube_metadata(
+                                categories=entry.get("categories"),
+                                tags=entry.get("tags"),
+                            ),
                         }
                     )
                 summary["thumbnail"] = entries[0]["thumbnail"] if entries else ""

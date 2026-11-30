@@ -61,7 +61,7 @@ if [[ "${YT_CINEMA_STREAM:-0}" == 1 ]]; then
   ((${#URLS[@]} == 1)) || { echo "La lecture progressive attend une seule vidéo." >&2; exit 2; }
   exec python3 "${SCRIPT_DIR}/ytmp4-stream.py" "${URLS[0]}"
 fi
-OPTS=(--paths "$OUT_DIR" --newline --concurrent-fragments 8 --format-sort lang --format 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=avc1]+bestaudio/best[ext=mp4]/best' --merge-output-format mp4 --embed-metadata --embed-thumbnail --write-thumbnail --convert-thumbnails jpg -o "%(title)s/%(title)s.%(ext)s" --exec "after_move:python3 \"$PAGE_HOOK\" %(filepath)q")
+OPTS=(--paths "$OUT_DIR" --newline --concurrent-fragments 8 --format-sort lang --format 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=avc1]+bestaudio/best[ext=mp4]/best' --merge-output-format mp4 --remux-video mp4 --embed-metadata --embed-thumbnail --write-thumbnail --convert-thumbnails jpg -o "%(title)s/%(title)s.%(ext)s" --exec "after_move:python3 \"$PAGE_HOOK\" %(filepath)q")
 if [[ "${YT_CINEMA_PROGRESS:-0}" == 1 ]]; then
   OPTS+=(--progress --progress-delta 0.5
     --match-filters 'live_status !=? is_live & live_status !=? is_upcoming & live_status !=? post_live'

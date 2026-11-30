@@ -3,7 +3,7 @@
 import re
 import urllib.parse
 
-from fauteuil.catalogue.metadata import genre_label
+from fauteuil.catalogue.taxonomy import classify_video, genre_label
 from fauteuil.media.index import managed_downloads
 from fauteuil.media.library import (
     display_title,
@@ -34,6 +34,12 @@ def library_items(profile):
         for row in db(
             "select id,finished_at from completed_playback where profile=?",
             (profile,),
+        )
+    }
+    hidden_resume = {
+        row["id"]: row["hidden_at"]
+        for row in db(
+            "select id,hidden_at from hidden_resume where profile=?", (profile,)
         )
     }
     items = [
@@ -78,6 +84,7 @@ def library_items(profile):
         row["path"]: row["added_at"]
         for row in db("select path,added_at from imported_videos")
     }
+    remote_metadata = {item["id"]: item for item in items}
     for path, series_root, season in local_catalogue():
         try:
             file_stat = path.stat()
@@ -87,6 +94,8 @@ def library_items(profile):
             str(path), getattr(file_stat, "st_birthtime", file_stat.st_mtime)
         )
         metadata = video_metadata(path)
+        source_id = embedded_youtube_id(metadata["tags"])
+        source = remote_metadata.get(source_id, {})
         video_id = "local:" + str(path)
         items.append(
             {
@@ -95,10 +104,12 @@ def library_items(profile):
                 "thumbnail": local_cover_url(path),
                 "duration": int(metadata["duration"]),
                 "channel": metadata["tags"].get("artist") or "Sur cet appareil",
-                "genre": genre_label(metadata["tags"].get("genre")),
+                "genre": genre_label(metadata["tags"].get("genre"))
+                or source.get("genre", ""),
+                "tags": source.get("tags", []),
                 "local": True,
                 "path": str(path),
-                "source_id": embedded_youtube_id(metadata["tags"]),
+                "source_id": source_id,
                 "added_at": added_at,
                 "collection": (
                     series_root.name.replace("_", " ") if series_root else "Films"
@@ -111,7 +122,14 @@ def library_items(profile):
                 "finished_at": finished.get(video_id),
             }
         )
-    return items
+    for item in items:
+        hidden_at = hidden_resume.get(item.get("source_id") or item["id"])
+        # A subsequent viewing brings the title back into Continue Watching.
+        item["resume_hidden"] = (
+            hidden_at is not None
+            and (item["progress"] or {}).get("updated", 0) <= hidden_at
+        )
+    return [classify_video(item) for item in items]
 
 
 def watchlist_items(profile):

@@ -1,10 +1,21 @@
-# Outils de Fauteuil
+# Outils inclus dans Fauteuil
 
-Au premier lancement, Fauteuil installe une copie propre à l’architecture du Mac dans le dossier utilisateur `~/Library/Application Support/Fauteuil`. Les outils occupent jusqu’à environ 300 Mo après installation, en plus de la vidéothèque. Chaque archive ou exécutable téléchargé est vérifié avec l’empreinte SHA-256 épinglée dans le script d’installation. Un échec permet de recommencer au lancement suivant.
+Les archives de Fauteuil contiennent les outils pour l’architecture indiquée dans leur nom. Le premier lancement utilise ces fichiers dans le bundle. Les téléchargements restent dans le dossier de médias de Fauteuil et survivent au remplacement de l’application.
 
-- [CPython 3.13, distributions Astral](https://github.com/astral-sh/python-build-standalone/releases/tag/20261110)
-- [Deno 2.9.8](https://github.com/denoland/deno/releases/tag/v2.9.8)
-- [FFmpeg et FFprobe builds vanloctech du 11 juin 2026](https://github.com/vanloctech/ffmpeg-macos/releases/tag/ffmpeg-2026.06.11)
-- [yt-dlp 2026.10.26, exécutable universel](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.10.26)
+| Outil | Version et provenance |
+| --- | --- |
+| Python 3.13.18 | [Astral python-build-standalone, 20261110](https://github.com/astral-sh/python-build-standalone/releases/tag/20261110) · [Licence Python](https://docs.python.org/3.13/license.html) |
+| Deno 2.9.8 | [Code source et licence MIT](https://github.com/denoland/deno/tree/v2.9.8) |
+| yt-dlp 2026.11.23 | [Code source, licence et archives upstream](https://github.com/yt-dlp/yt-dlp/releases/tag/2026.11.23) |
+| FFmpeg et FFprobe 8.1.3 | [Archive des sources](https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz) · [Recette de compilation](../scripts/build-bundled-ffmpeg.sh) |
 
-Le ZIP Fauteuil contient le script d’installation. Les exécutables des projets ci-dessus sont téléchargés directement depuis leurs releases GitHub.
+FFmpeg et FFprobe sont exécutés comme des outils séparés. Ils sont compilés en LGPL avec la prise en charge de HTTPS via Secure Transport. Le bundle inclut les licences et l’empreinte des sources. Les empreintes des autres téléchargements sont enregistrées dans [bundle-runtime.sh](../scripts/bundle-runtime.sh).
+
+## Construire une archive
+
+Avec les outils de compilation Xcode et un Python de développement, lance
+`FAUTEUIL_BUNDLE_RUNTIME=1 bash scripts/build-app.sh arm64 build/Fauteuil.app`
+sur Apple Silicon, ou remplace `arm64` par `x86_64` sur un Mac Intel.
+`bash scripts/test-bundled-runtime.sh build/Fauteuil.app` teste la lecture
+progressive et la conservation hors ligne à partir de fichiers de test locaux.
+Un FFmpeg avec libx264 est utilisé uniquement pour fabriquer les vidéos de test.

@@ -14,6 +14,7 @@ import webbrowser
 
 from fauteuil import config
 from fauteuil.catalogue.metadata import add
+from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
 from fauteuil.storage.database import connect, db
 from fauteuil.youtube import google
 from fauteuil.youtube.google import (
@@ -23,7 +24,10 @@ from fauteuil.youtube.google import (
     oauth_lock,
 )
 from fauteuil.youtube.links import iso_duration
-from fauteuil.youtube.subscriptions import subscription_suggestions
+from fauteuil.youtube.subscriptions import (
+    saved_subscription_feed,
+    subscription_suggestions,
+)
 
 
 class GoogleRoutes:
@@ -78,7 +82,7 @@ class GoogleRoutes:
                 if google.keychain("set", token["refresh_token"]):
                     with connect() as connection:
                         connection.execute(
-                            "delete from settings where key='google_reconnect'"
+                            "delete from settings where key in ('google_reconnect','google_subscription_feed')"
                         )
                         connection.executemany(
                             "insert or replace into settings values(?,?)",
@@ -147,43 +151,54 @@ class GoogleRoutes:
                             .get("url", ""),
                             "duration": duration,
                             "channel": sn.get("channelTitle", "YouTube"),
-                            "category": sn.get("categoryId"),
+                            **youtube_metadata(
+                                category_id=sn.get("categoryId"), tags=sn.get("tags")
+                            ),
                         }
                     )
             add(items)
-            return self.send_json({"items": items})
+            return self.send_json({"items": [classify_video(item) for item in items]})
         except Exception as e:
             return self.send_json({"items": [], "error": str(e)})
 
     def google_suggestions(self, url):
+        query = urllib.parse.parse_qs(url.query)
+        if query.get("cached") == ["1"]:
+            return self.send_json(saved_subscription_feed())
+
         token = google.google_access_token()
         if not token:
+            snapshot = saved_subscription_feed()
             if db("select 1 from settings where key='google_reconnect'"):
                 return self.send_json(
-                    {
-                        "connected": False,
-                        "items": [],
-                        "notice": GOOGLE_RECONNECT_MESSAGE,
-                    }
+                    dict(snapshot, connected=False, notice=GOOGLE_RECONNECT_MESSAGE)
                 )
             if google.keychain("get"):
                 return self.send_json(
-                    {
-                        "connected": True,
-                        "items": [],
-                        "error": "Les abonnements YouTube sont momentanément indisponibles.",
-                    }
+                    dict(
+                        snapshot,
+                        connected=True,
+                        notice="Impossible d’actualiser les abonnements YouTube pour le moment.",
+                    )
                 )
-            return self.send_json({"connected": False, "items": []})
+            return self.send_json(
+                dict(
+                    snapshot,
+                    connected=False,
+                    notice="Connecte ton compte Google pour retrouver tes abonnements.",
+                )
+            )
         try:
-            return self.send_json(subscription_suggestions(token))
+            return self.send_json(
+                subscription_suggestions(token, force=query.get("refresh") == ["1"])
+            )
         except (OSError, ValueError):
             return self.send_json(
-                {
-                    "connected": True,
-                    "items": [],
-                    "error": "Les abonnements YouTube sont momentanément indisponibles.",
-                }
+                dict(
+                    saved_subscription_feed(),
+                    connected=True,
+                    notice="Impossible d’actualiser les abonnements YouTube pour le moment.",
+                )
             )
 
     def google_status(self, url):
@@ -282,7 +297,7 @@ class GoogleRoutes:
                 if not secret:
                     google.keychain("delete", name="google-client-secret")
                 db(
-                    "delete from settings where key in ('google_access','google_expiry','google_reconnect')",
+                    "delete from settings where key in ('google_access','google_expiry','google_reconnect','google_subscription_feed')",
                     write=True,
                 )
             db(
@@ -297,7 +312,7 @@ class GoogleRoutes:
             oauth_attempt.clear()
             google.keychain("delete")
             db(
-                "delete from settings where key in ('google_access','google_expiry','google_reconnect')",
+                "delete from settings where key in ('google_access','google_expiry','google_reconnect','google_subscription_feed')",
                 write=True,
             )
         return self.send_json({"ok": True})

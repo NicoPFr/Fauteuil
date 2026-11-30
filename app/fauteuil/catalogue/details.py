@@ -7,17 +7,35 @@ import subprocess
 import time
 import urllib.parse
 
-from fauteuil.catalogue.metadata import add, genre_label
+from fauteuil.catalogue.metadata import add
+from fauteuil.catalogue.taxonomy import classify_video, genre_label, youtube_metadata
 from fauteuil.media.index import managed_downloads
 from fauteuil.media.library import (
     display_title,
+    embedded_youtube_id,
     is_local_video,
     local_cover_url,
     local_youtube_file,
     video_metadata,
 )
 from fauteuil.storage.database import connect, db
-from fauteuil.youtube.links import YOUTUBE_STATE_TTL, youtube_video_state
+from fauteuil.youtube.links import (
+    YOUTUBE_LOGIN_MESSAGE,
+    YOUTUBE_STATE_TTL,
+    youtube_login_required,
+    youtube_video_state,
+)
+
+
+def video_tags(tags, video_id):
+    cached = (
+        db("select genre,tags from videos where id=?", (video_id,)) if video_id else []
+    )
+    remote = dict(cached[0]) if cached else {}
+    return {
+        "genre": genre_label(tags.get("genre")) or remote.get("genre", ""),
+        "tags": remote.get("tags", []),
+    }
 
 
 def local_details(profile, path, requested_id):
@@ -34,20 +52,22 @@ def local_details(profile, path, requested_id):
     )
     meta = video_metadata(path)
     tags = meta["tags"]
-    return {
-        "id": requested_id,
-        "title": display_title(path),
-        "local": True,
-        "description": tags.get("synopsis")
-        or tags.get("description")
-        or "Vidéo locale de votre bibliothèque.",
-        "channel": tags.get("artist") or path.parent.name,
-        "duration": int(meta["duration"]),
-        "genre": genre_label(tags.get("genre")),
-        "thumbnail": local_cover_url(path),
-        "watchlisted": saved,
-        "progress": dict(progress[0]) if progress else None,
-    }
+    return classify_video(
+        {
+            "id": requested_id,
+            "title": display_title(path),
+            "local": True,
+            "description": tags.get("synopsis")
+            or tags.get("description")
+            or "Vidéo locale de votre bibliothèque.",
+            "channel": tags.get("artist") or path.parent.name,
+            "duration": int(meta["duration"]),
+            **video_tags(tags, embedded_youtube_id(tags)),
+            "thumbnail": local_cover_url(path),
+            "watchlisted": saved,
+            "progress": dict(progress[0]) if progress else None,
+        }
+    )
 
 
 def downloaded_details(profile, entry):
@@ -66,25 +86,27 @@ def downloaded_details(profile, entry):
     metadata = video_metadata(path)
     tags = metadata["tags"]
     cover = path.with_suffix(".jpg")
-    return {
-        "id": video_id,
-        "title": display_title(path),
-        "downloaded": True,
-        "kept": bool(entry["kept"]),
-        "description": tags.get("synopsis")
-        or tags.get("description")
-        or "Vidéo disponible hors ligne.",
-        "channel": tags.get("artist") or "YouTube",
-        "duration": int(metadata["duration"]),
-        "genre": genre_label(tags.get("genre")),
-        "thumbnail": (
-            "/api/thumb?path=" + urllib.parse.quote(str(cover))
-            if cover.is_file()
-            else ""
-        ),
-        "watchlisted": saved,
-        "progress": dict(progress[0]) if progress else None,
-    }
+    return classify_video(
+        {
+            "id": video_id,
+            "title": display_title(path),
+            "downloaded": True,
+            "kept": bool(entry["kept"]),
+            "description": tags.get("synopsis")
+            or tags.get("description")
+            or "Vidéo disponible hors ligne.",
+            "channel": tags.get("artist") or "YouTube",
+            "duration": int(metadata["duration"]),
+            **video_tags(tags, video_id),
+            "thumbnail": (
+                "/api/thumb?path=" + urllib.parse.quote(str(cover))
+                if cover.is_file()
+                else ""
+            ),
+            "watchlisted": saved,
+            "progress": dict(progress[0]) if progress else None,
+        }
+    )
 
 
 def remote_details(profile, video_id, preview=False):
@@ -98,7 +120,7 @@ def remote_details(profile, video_id, preview=False):
     )
     catalogued = (
         db(
-            "select title,thumb,duration,channel,genre from videos where id=?",
+            "select title,thumb,duration,channel,genre,tags from videos where id=?",
             (video_id,),
         )
         or saved
@@ -109,6 +131,9 @@ def remote_details(profile, video_id, preview=False):
     )
     synopsis = dict(rows[0]) if rows else {}
     state = synopsis.get("youtube_state") or None
+    # Older entries also used this value for transient failures listing formats.
+    if state == "unavailable":
+        state = None
     ttl = 7 * 86400 if state == "recorded" else YOUTUBE_STATE_TTL
     fresh = bool(state and time.time() - synopsis["fetched_at"] < ttl)
     details = None
@@ -137,11 +162,23 @@ def remote_details(profile, video_id, preview=False):
                 "0",
                 "https://www.youtube.com/watch?v=" + video_id,
             ]
-            data = json.loads(
-                subprocess.check_output(
-                    command, stderr=subprocess.DEVNULL, text=True, timeout=12
+            result = subprocess.run(command, capture_output=True, text=True, timeout=12)
+            if youtube_login_required(result.stderr):
+                details = dict(catalogued[0]) if catalogued else {"title": "Vidéo YouTube"}
+                return classify_video(
+                    dict(
+                        details,
+                        id=video_id,
+                        description=synopsis.get("description", ""),
+                        thumbnail=details.get("thumb", ""),
+                        youtube_state="auth_required",
+                        watchlisted=bool(saved),
+                        progress=dict(progress[0]) if progress else None,
+                        notice=YOUTUBE_LOGIN_MESSAGE,
+                    )
                 )
-            )
+            result.check_returncode()
+            data = json.loads(result.stdout)
             details = {
                 "id": video_id,
                 "title": data.get("title") or "Vidéo YouTube",
@@ -149,7 +186,9 @@ def remote_details(profile, video_id, preview=False):
                 "channel": data.get("channel") or data.get("uploader") or "YouTube",
                 "duration": data.get("duration") or 0,
                 "thumbnail": data.get("thumbnail") or "",
-                "genre": genre_label(next(iter(data.get("categories") or []), "")),
+                **youtube_metadata(
+                    categories=data.get("categories"), tags=data.get("tags")
+                ),
                 "youtube_state": youtube_video_state(data),
             }
             add([details])
@@ -182,7 +221,7 @@ def remote_details(profile, video_id, preview=False):
         progress=dict(progress[0]) if progress else None,
         notice=notice,
     )
-    return details
+    return classify_video(details)
 
 
 def title_details(profile, video_id, *, preview=False, prefer_local_id=False):

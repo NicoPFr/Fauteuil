@@ -21,7 +21,11 @@ from fauteuil.media.index import managed_downloads, playback_source
 from fauteuil.media.library import local_youtube_file
 from fauteuil.media.progress import record_progress as save_playback_progress
 from fauteuil.storage.database import connect, db
-from fauteuil.youtube.links import YOUTUBE_STATE_TTL
+from fauteuil.youtube.links import (
+    YOUTUBE_LOGIN_MESSAGE,
+    YOUTUBE_STATE_TTL,
+    youtube_login_required,
+)
 
 
 def signal_download_group(group, signum):
@@ -151,7 +155,7 @@ YOUTUBE_DOWNLOAD_LIMITS = {
     "is_live": "Ce direct est disponible sur YouTube. Attends le replay pour le télécharger.",
     "is_upcoming": "Cette diffusion n’a pas encore commencé.",
     "post_live": "YouTube prépare encore le replay. Réessaie dans quelques minutes.",
-    "unavailable": "YouTube ne propose pas de fichier que Fauteuil puisse télécharger pour le moment.",
+    "restricted": "YouTube indique que l’accès à cette vidéo est restreint.",
 }
 
 
@@ -211,8 +215,9 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
     with registry.lock:
         if video_id in registry.active:
             registry.active[video_id] = stage
-        if progressive and video_id in registry.playback:
-            registry.playback[video_id]["stage"] = stage
+        player_job = registry.playback.get(video_id)
+        if progressive and player_job and not player_job["event"].is_set():
+            player_job["stage"] = stage
     keep_stage = False
     try:
         mark_job(stage)
@@ -254,6 +259,12 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
             return_code, stderr = result
             if return_code == 0:
                 break
+            if youtube_login_required(stderr):
+                return {
+                    "ok": False,
+                    "error": YOUTUBE_LOGIN_MESSAGE,
+                    "code": "youtube_auth_required",
+                }
             if progressive and not re.search(
                 r"CINEMA_DISK_REQUIRED|no space left on device|errno 28", stderr, re.I
             ):
@@ -290,9 +301,19 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
                     "ok": False,
                     "error": "YouTube a encore refusé le téléchargement après une nouvelle tentative (erreur 403).",
                 }
+            if re.search(r"certificate verify failed|CERTIFICATE_VERIFY_FAILED|TLS handshake", stderr, re.I):
+                return {
+                    "ok": False,
+                    "error": "Fauteuil n’a pas pu valider la connexion sécurisée à YouTube.",
+                }
+            if "Requested format is not available" in stderr:
+                return {
+                    "ok": False,
+                    "error": "YouTube n’a pas fourni de format vidéo compatible pour ce téléchargement.",
+                }
             return {
                 "ok": False,
-                "error": "Le téléchargement a échoué. Vérifie ta connexion puis réessaie.",
+                "error": "Fauteuil n’a pas pu terminer le téléchargement de cette vidéo. Tu peux réessayer.",
             }
         candidates = [
             p
@@ -316,12 +337,19 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
                 "error": "Le téléchargement n’a produit aucun fichier MP4.",
             }
         path = max(candidates, key=lambda p: p.stat().st_mtime).resolve()
-        db(
-            "insert or replace into temporary_downloads(id,path,created,kept) values(?,?,?,?)",
-            (video_id, str(path), time.time(), int(keep)),
-            write=True,
-        )
+        with registry.lock:
+            player_job = registry.playback.get(video_id)
+            if player_job and player_job["stage"] != stage:
+                player_job = None
+            keep = keep or bool(player_job and player_job.get("retain"))
+            db(
+                "insert or replace into temporary_downloads(id,path,created,kept) values(?,?,?,?)",
+                (video_id, str(path), time.time(), int(keep)),
+                write=True,
+            )
         keep_stage = True
+        if player_job is None:
+            shutil.rmtree(stage / "stream", ignore_errors=True)
         shutil.rmtree(stage / "logs", ignore_errors=True)
         try:
             (stage / ".cinema-formats.json").unlink(missing_ok=True)
@@ -340,15 +368,31 @@ def run_download(video_id, keep=False, cancel=None, progressive=False):
     if local is not None:
         return dict(playback_source(local), id="local:" + str(local))
     with registry.lock:
-        if video_id in registry.active:
+        player_job = registry.playback.get(video_id) if keep else None
+        if player_job and not player_job["event"].is_set():
+            # The worker may already have registered the MP4 but still be active.
+            try:
+                db("update temporary_downloads set kept=1 where id=?", (video_id,), write=True)
+            except sqlite3.Error:
+                return {"ok": False, "error": "Fauteuil n’a pas pu conserver ce téléchargement."}
+            player_job["retain"] = True
+        elif video_id in registry.active:
             return {
                 "ok": False,
                 "error": "Cette vidéo est déjà en cours de téléchargement.",
             }
-        registry.active[video_id] = None
+        else:
+            player_job = None
+            registry.active[video_id] = None
+    if player_job:
+        while not download_interrupted(cancel):
+            if player_job["event"].wait(0.2):
+                result = player_job["result"]
+                return dict(result, kept=True, temporary=False) if result.get("ok") else result
+        return {"ok": False, "error": "Téléchargement interrompu."}
     try:
         return prepare_download(
-            video_id, keep=keep, cancel=cancel, progressive=progressive
+            video_id, keep=keep, cancel=cancel, progressive=progressive or keep
         )
     except OSError as error:
         message = (

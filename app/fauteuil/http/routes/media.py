@@ -17,13 +17,31 @@ from fauteuil.media.library import (
     local_cover,
     local_youtube_file,
 )
-from fauteuil.media.progress import record_progress
+from fauteuil.media.preferences import playback_preferences, update_playback_preferences
+from fauteuil.media.progress import record_progress, set_resume_visibility
 from fauteuil.storage.database import active_profile, db
 from fauteuil.storage.files import regular_file_size
 from fauteuil.youtube.playlists import playlist_entries, playlist_id
 
 
 class MediaRoutes:
+    def player_preferences(self, url):
+        profile = active_profile()
+        return self.send_json(dict(playback_preferences(profile), profile=profile))
+
+    def save_player_preferences(self, data):
+        profile = active_profile()
+        if data.get("profile", profile) != profile:
+            return self.send_json({"ok": False, "error": "Le profil actif a changé."})
+        return self.send_json(
+            dict(update_playback_preferences(profile, data), profile=profile)
+        )
+
+    def set_resume_visibility(self, data):
+        return self.send_json(
+            set_resume_visibility(active_profile(), data.get("id"), data.get("hidden"))
+        )
+
     def send_media(self, query):
         path = pathlib.Path(urllib.parse.parse_qs(query).get("path", [""])[0]).resolve()
         temporary_root = config.DOWNLOAD_ROOT.resolve()

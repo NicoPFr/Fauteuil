@@ -38,16 +38,32 @@ def iso_duration(value):
 
 
 YOUTUBE_STATE_TTL = 5 * 60
+YOUTUBE_LOGIN_MESSAGE = (
+    "YouTube demande une vérification et n’a pas fourni le fichier vidéo. "
+    "Tu peux réessayer depuis Fauteuil."
+)
+
+
+def youtube_login_required(diagnostic):
+    return bool(
+        re.search(
+            r"(?:sign in|log in).{0,110}(?:not a bot|confirm your age)"
+            r"|login required|authentication required",
+            diagnostic,
+            re.I,
+        )
+    )
 
 
 def youtube_video_state(data):
     live_status = data.get("live_status")
     if live_status in ("is_live", "is_upcoming", "post_live"):
         return live_status
-    if (
-        data.get("availability")
-        in ("private", "premium_only", "subscriber_only", "needs_auth")
-        or data.get("formats") == []
-    ):
-        return "unavailable"
+    availability = data.get("availability")
+    if availability == "needs_auth":
+        return "auth_required"
+    if availability in ("private", "premium_only", "subscriber_only"):
+        return "restricted"
+    if data.get("formats") == []:
+        return "unverified"
     return "recorded"

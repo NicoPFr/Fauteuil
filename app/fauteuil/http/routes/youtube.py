@@ -1,7 +1,5 @@
 """Video discovery, descriptions and YouTube playlist HTTP endpoints."""
 
-import re
-import webbrowser
 from urllib.parse import parse_qs
 
 from fauteuil.catalogue.details import title_details
@@ -14,9 +12,29 @@ from fauteuil.youtube.playlists import (
     sync_playlists,
 )
 from fauteuil.youtube.search import search_titles
+from fauteuil.youtube.series import (
+    follow_series,
+    followed_series,
+    refresh_series,
+    unfollow_series,
+)
 
 
 class YoutubeRoutes:
+    def series_updates(self, url):
+        return self.send_json({"items": followed_series(active_profile())})
+
+    def check_series(self, data):
+        return self.send_json({"items": refresh_series(active_profile())})
+
+    def follow_youtube_series(self, data):
+        return self.send_json(
+            follow_series(active_profile(), data.get("title"), data.get("channel"))
+        )
+
+    def unfollow_youtube_series(self, data):
+        return self.send_json(unfollow_series(active_profile(), data.get("id")))
+
     def playlists(self, url):
         return self.send_json(
             {
@@ -56,23 +74,6 @@ class YoutubeRoutes:
     def search(self, url):
         query = parse_qs(url.query).get("q", [""])[0]
         return self.send_json(search_titles(active_profile(), query))
-
-    def open_youtube(self, d):
-        ident = d.get("id")
-        if (
-            self.headers.get_content_type() != "application/json"
-            or not isinstance(ident, str)
-            or not re.fullmatch(r"[A-Za-z0-9_-]{11}", ident)
-        ):
-            return self.send_json({"ok": False, "error": "Lien YouTube invalide."})
-        try:
-            if webbrowser.open("https://www.youtube.com/watch?v=" + ident):
-                return self.send_json({"ok": True})
-        except (OSError, webbrowser.Error):
-            pass
-        return self.send_json(
-            {"ok": False, "error": "Impossible d’ouvrir YouTube dans le navigateur."}
-        )
 
     def update_playlist(self, route, d):
         profile = active_profile()

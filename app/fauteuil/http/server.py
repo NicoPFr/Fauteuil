@@ -29,6 +29,7 @@ class GatewayHandler(
         "/api/download/status": MediaRoutes.download_progress,
         "/api/playlists": YoutubeRoutes.playlists,
         "/api/playlist": YoutubeRoutes.playlist,
+        "/api/series/following": YoutubeRoutes.series_updates,
         "/api/storage": LibraryRoutes.storage,
         "/api/library": LibraryRoutes.library,
         "/api/profiles": LibraryRoutes.profiles,
@@ -38,6 +39,7 @@ class GatewayHandler(
         "/api/google/status": GoogleRoutes.google_status,
         "/api/subtitle": MediaRoutes.subtitle,
         "/api/next": MediaRoutes.next_title,
+        "/api/playback/preferences": MediaRoutes.player_preferences,
         "/api/thumb": MediaRoutes.thumbnail,
         "/api/details": YoutubeRoutes.details,
         "/api/search-history": YoutubeRoutes.search_history,
@@ -55,12 +57,16 @@ class GatewayHandler(
         "/api/google/disconnect": GoogleRoutes.google_disconnect,
         "/api/google/start": GoogleRoutes.google_start,
         "/api/progress": MediaRoutes.update_progress,
+        "/api/playback/preferences": MediaRoutes.save_player_preferences,
+        "/api/playback/resume": MediaRoutes.set_resume_visibility,
         "/api/watchlist": LibraryRoutes.update_watchlist,
         "/api/settings": GoogleRoutes.legacy_settings,
         "/api/download/trip": MediaRoutes.start_trip,
         "/api/download/trip/cancel": MediaRoutes.cancel_download_trip,
         "/api/download/remove": MediaRoutes.remove_download,
-        "/api/youtube/open": YoutubeRoutes.open_youtube,
+        "/api/series/check": YoutubeRoutes.check_series,
+        "/api/series/follow": YoutubeRoutes.follow_youtube_series,
+        "/api/series/unfollow": YoutubeRoutes.unfollow_youtube_series,
     }
 
     def parse_request(self):
@@ -127,9 +133,6 @@ class GatewayHandler(
             return self.send_stream(url.path)
         if url.path == "/api/media":
             return self.send_media(url.query)
-        if url.path == "/detail":
-            self.path = "/detail.html"
-            return super().do_GET()
         if url.path == "/":
             query = parse_qs(url.query)
             if "state" in query:
@@ -140,6 +143,10 @@ class GatewayHandler(
                 return endpoint(self, url)
             except DownloadServiceUnavailable:
                 return self.download_service_error()
+        if os.environ.get("CINEMA_NATIVE_UI") == "1":
+            return self.send_error(404)
+        if url.path == "/detail":
+            self.path = "/detail.html"
         return super().do_GET()
 
     def do_POST(self):

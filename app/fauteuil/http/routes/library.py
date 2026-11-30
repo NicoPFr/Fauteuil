@@ -89,11 +89,14 @@ class LibraryRoutes:
         return self.send_json(register_local_videos(paths))
 
     def create_profile(self, d):
-        name = d.get("name", "").strip()[:40]
-        if not name:
+        name = d.get("name")
+        if not isinstance(name, str) or not name.strip():
             return self.send_json({"error": "Donne un nom au profil."})
+        name = name.strip()[:40]
         pid = secrets.token_hex(8)
         avatar = d.get("avatar", "🍿")
+        if not isinstance(avatar, str):
+            avatar = "🍿"
         with connect() as c:
             c.execute("insert into profiles values(?,?,?)", (pid, name, avatar))
             c.execute(
@@ -124,14 +127,15 @@ class LibraryRoutes:
             c.execute("delete from playback_profile where profile=?", (pid,))
             c.execute("delete from recent_searches where profile=?", (pid,))
             c.execute("delete from completed_playback where profile=?", (pid,))
+            c.execute("delete from hidden_resume where profile=?", (pid,))
+            c.execute("delete from playback_preferences where profile=?", (pid,))
             c.execute("delete from youtube_playlists where profile=?", (pid,))
             c.execute("delete from youtube_playlist_items where profile=?", (pid,))
-        if active_profile() == pid:
-            with connect() as c:
-                c.execute(
-                    "insert or replace into settings values(?,?)",
-                    ("active_profile", "default"),
-                )
+            c.execute("delete from followed_series where profile=?", (pid,))
+            c.execute(
+                "update settings set value='default' where key='active_profile' and value=?",
+                (pid,),
+            )
         return self.send_json({"ok": True})
 
     def update_watchlist(self, d):

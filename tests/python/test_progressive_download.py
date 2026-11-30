@@ -25,7 +25,7 @@ class ProgressiveDownloadTest(unittest.TestCase):
             stage.mkdir()
             source = root / 'fixture.mp4'
             subprocess.run([
-                'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error',
+                os.environ.get('FAUTEUIL_FIXTURE_FFMPEG', 'ffmpeg'), '-nostdin', '-hide_banner', '-loglevel', 'error',
                 '-f', 'lavfi', '-i', 'color=size=160x90:rate=12',
                 '-f', 'lavfi', '-i', 'sine=sample_rate=48000', '-t', '4',
                 '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '24',

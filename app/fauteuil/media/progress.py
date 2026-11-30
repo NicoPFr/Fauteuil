@@ -6,7 +6,30 @@ import time
 
 from fauteuil import config
 from fauteuil.media.library import is_local_video
-from fauteuil.storage.database import connect
+from fauteuil.storage.database import connect, db
+
+
+def set_resume_visibility(profile, ident, hidden):
+    if (
+        not isinstance(ident, str)
+        or not ident
+        or len(ident) > 4096
+        or type(hidden) is not bool
+    ):
+        return {"ok": False, "error": "Vidéo introuvable."}
+    if hidden:
+        db(
+            "insert or replace into hidden_resume values(?,?,?)",
+            (profile, ident, time.time()),
+            write=True,
+        )
+    else:
+        db(
+            "delete from hidden_resume where profile=? and id=?",
+            (profile, ident),
+            write=True,
+        )
+    return {"ok": True}
 
 
 def record_progress(data, profile, stream=None):
@@ -36,7 +59,7 @@ def record_progress(data, profile, stream=None):
     ):
         return {"ok": False, "error": "Position de lecture invalide."}
 
-    # WebKit can emit ended at the end of an incomplete HLS buffer.
+    # A player can report an end at the end of an incomplete HLS buffer.
     ended = data.get("ended") is True and (not stream or current >= duration - 2)
     finished_on_close = data.get("closing") is True and duration - current < 30
     done = ended or finished_on_close

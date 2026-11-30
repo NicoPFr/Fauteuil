@@ -5,7 +5,8 @@ import re
 import subprocess
 
 from fauteuil.catalogue.details import title_details
-from fauteuil.catalogue.metadata import add, genre_label, remember_search
+from fauteuil.catalogue.metadata import add, remember_search
+from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
 from fauteuil.youtube.links import youtube_link
 
 
@@ -48,11 +49,17 @@ def search_titles(profile, query):
             text=True,
             timeout=40,
         )
-    except Exception as e:
-        return {"error": "Recherche YouTube impossible : " + str(e)}
+        results = json.loads(raw)
+    except subprocess.TimeoutExpired:
+        return {"error": "La recherche YouTube a pris trop de temps. Réessaie."}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {"error": "La recherche YouTube est momentanément indisponible."}
+    entries = results.get("entries") if isinstance(results, dict) else None
+    if not isinstance(entries, list):
+        return {"error": "YouTube a renvoyé une réponse inattendue. Réessaie."}
     items = []
-    for entry in json.loads(raw).get("entries") or []:
-        if not entry:
+    for entry in entries:
+        if not isinstance(entry, dict):
             continue
         video_id = entry.get("id")
         duration = entry.get("duration") or 0
@@ -73,9 +80,11 @@ def search_titles(profile, query):
                 "thumbnail": thumbnail
                 or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
                 "channel": entry.get("channel") or entry.get("uploader") or "YouTube",
-                "genre": genre_label(next(iter(entry.get("categories") or []), "")),
+                **youtube_metadata(
+                    categories=entry.get("categories"), tags=entry.get("tags")
+                ),
             }
         )
     add(items)
     remember_search(profile, q, items)
-    return items
+    return [classify_video(item) for item in items]

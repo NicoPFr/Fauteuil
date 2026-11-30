@@ -6,7 +6,7 @@ Fauteuil rassemble **tes vidéos locales et tes playlists YouTube** dans une mé
 
 [**Télécharger Fauteuil pour macOS**](https://github.com/NicoPFr/Fauteuil/releases/latest) · [Site de Fauteuil](https://nicopfr.github.io/Fauteuil/) · [Guide Google](docs/CONFIGURER_GOOGLE.md) · [English](docs/README.en.md)
 
-> **macOS 15 ou ultérieur**, Apple Silicon et Intel. La lecture de fichiers locaux est disponible sans compte Google.
+> **macOS 13 ou ultérieur**, Apple Silicon et Intel. La lecture de fichiers locaux est disponible sans compte Google.
 
 ![Accueil de la médiathèque vidéo Fauteuil sur macOS, avec des séries et des films fictifs](docs/assets/home.jpg)
 
@@ -30,12 +30,10 @@ Fauteuil rassemble **tes vidéos locales et tes playlists YouTube** dans une mé
 
 Le guide détaille le choix de la version macOS, la mise à jour et le premier test de lecture. [Installer et mettre à jour Fauteuil](https://nicopfr.github.io/Fauteuil/guides/installer-sur-mac/)
 
-1. Télécharge **Fauteuil-macOS-universal.zip**, décompresse-le et ouvre **Fauteuil.app**. [Dernière release](https://github.com/NicoPFr/Fauteuil/releases/latest)
-2. Choisis **Installer dans Applications**. Si une ancienne version est déjà installée, quitte-la et confirme la mise à jour à son emplacement. La fenêtre ouverte poursuit le démarrage après la copie. Tu peux ensuite rouvrir Fauteuil depuis Applications. Tes vidéos, réglages et outils sont conservés.
-3. Choisis **Installer les outils** si l’application le propose. Fauteuil télécharge et vérifie ses dépendances automatiquement. Prévois une connexion à GitHub et environ **145 Mo** pour cette étape. [Détails des outils](docs/RUNTIME.md)
-4. Ouvre **Mes vidéos → Ajouter des vidéos**. Tu peux aussi utiliser le dossier `~/Movies/Youtube/Movies`.
+1. Télécharge **Fauteuil-macOS-Intel.zip** ou **Fauteuil-macOS-Apple-Silicon.zip** selon ton Mac. [Dernière release](https://github.com/NicoPFr/Fauteuil/releases/latest)
+2. Décompresse l’archive, quitte l’ancienne application et déplace **Fauteuil.app** dans Applications. Choisis **Remplacer** si macOS te le propose. Tes vidéos et réglages sont conservés.
+3. Ouvre Fauteuil. Les [outils de lecture et de téléchargement](docs/RUNTIME.md) sont inclus dans l’application. Utilise **Bibliothèque → Ajouter des vidéos** pour tes fichiers personnels.
 
-Sur **macOS 13 ou 14**, utilise la version 1.3.1 et installe ses dépendances manuellement. [Fauteuil 1.3.1](https://github.com/NicoPFr/Fauteuil/releases/tag/v1.3.1)
 
 Apple n’a pas notarié la release. macOS peut demander une confirmation dans **Réglages Système → Confidentialité et sécurité** au premier lancement. [Documentation Apple](https://support.apple.com/fr-fr/102445)
 
@@ -51,7 +49,7 @@ Apple n’a pas notarié la release. macOS peut demander une confirmation dans *
 
 ## Code et contribution
 
-L’interface utilise Swift, AppKit et WebKit. Les services locaux utilisent Python et SQLite. Avec les outils en ligne de commande Xcode et Python 3.11 ou ultérieur, `make build` produit `build/Fauteuil.app`. `make universal` produit le bundle pour les deux architectures, et `make test` utilise Node.js pour les tests Web. La commande `python3 scripts/demo.py` présente une bibliothèque fictive sur le port 8767.
+L’interface utilise SwiftUI, AppKit et AVKit. Les services locaux utilisent Python et SQLite. Avec les outils en ligne de commande Xcode et Python 3.11 ou ultérieur, `make build` produit `build/Fauteuil.app`. `make universal` produit le bundle pour les deux architectures, et `make test` utilise Node.js pour les tests Web. La commande `python3 scripts/demo.py` présente une bibliothèque fictive sur le port 8767.
 
 [Architecture](docs/ARCHITECTURE.md) · [Contribuer](CONTRIBUTING.md) · [Kit de présentation](docs/press/README.md) · [Licence MIT](LICENSE)
 

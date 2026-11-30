@@ -12,6 +12,7 @@ import time
 import urllib.parse as up
 
 from fauteuil import config
+from fauteuil.media.native_scan import media_files
 from fauteuil.storage.database import connect, db
 from fauteuil.storage.files import regular_file_size
 from fauteuil.youtube.links import youtube_link
@@ -213,13 +214,7 @@ def local_catalogue():
     library = config.MOVIES.resolve()
     folders = {}
     films = []
-    for path in sorted(library.rglob("*"), key=lambda p: natural_key(p.as_posix())):
-        if (
-            path.suffix.lower() not in LOCAL_VIDEO_SUFFIXES
-            or not path.is_file()
-            or path.is_symlink()
-        ):
-            continue
+    for path in sorted(media_files(library, LOCAL_VIDEO_SUFFIXES), key=lambda p: natural_key(p.as_posix())):
         if path.parent == library:
             films.append((path, None, None))
             continue

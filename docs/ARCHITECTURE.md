@@ -1,14 +1,17 @@
 # Architecture de Fauteuil
 
 Fauteuil est une application macOS locale. Elle lance une passerelle Python pour
-l’interface et un processus distinct pour les téléchargements. Les deux
+l’accès au catalogue et un processus distinct pour les téléchargements. Les deux
 processus sont livrés dans le même bundle et utilisent une seule base SQLite.
+La fenêtre est créée par AppKit et contient des vues SwiftUI. AVKit affiche le
+lecteur dans cette fenêtre. La version macOS embarque les services locaux et ne
+distribue pas l’ancienne interface de démonstration web.
 
 ## Du clic sur Lire à la vidéo
 
 ```mermaid
 flowchart LR
-    W["App macOS · WebKit"] -->|HTTP sur 127.0.0.1| G["Passerelle Python"]
+    W["App macOS · SwiftUI, AppKit et AVKit"] -->|HTTP sur 127.0.0.1| G["Passerelle Python"]
     G -->|JSON par socket Unix| D["Service de téléchargement"]
     D --> T["ytmp4.sh · yt-dlp · FFmpeg"]
     G --> S[("Catalogue SQLite")]
@@ -29,16 +32,17 @@ flowchart LR
    URL de lecture sur la passerelle. Si l’interface doit reprendre après un
    échec HLS, elle peut redemander la source avec `wait_for_file` pour attendre
    le MP4. Un nettoyage des segments reste possible après le départ du lecteur.
-4. WebKit lit le MP4 par plages d’octets sur `/api/media` ou les segments via
+4. AVKit lit le MP4 par plages d’octets sur `/api/media` ou les segments via
    `/api/stream`. Le socket Unix sert aux opérations de contrôle. Les octets des
-   vidéos transitent directement de la passerelle vers WebKit.
+   vidéos transitent directement de la passerelle vers le lecteur.
 
 ## Où intervenir
 
 | Besoin | Point d’entrée |
 | --- | --- |
-| Modifier la fenêtre ou le pont natif | [Cinema.swift](../app/macos/Cinema.swift) |
-| Modifier le lecteur ou sa fiche | [Interface web](../app/web/) |
+| Modifier la fenêtre ou les raccourcis macOS | [Cinema.swift](../app/macos/Cinema.swift) |
+| Modifier le catalogue, la fiche ou l’état de navigation | [CatalogueView.swift](../app/macos/CatalogueView.swift), [CatalogueModel.swift](../app/macos/CatalogueModel.swift) |
+| Modifier le lecteur et le suivi de la lecture | [Playback.swift](../app/macos/Playback.swift) |
 | Trouver les routes et les contrôles HTTP | [Passerelle](../app/fauteuil/http/) |
 | Modifier le catalogue, la liste ou les fiches | [Catalogue](../app/fauteuil/catalogue/) |
 | Gérer fichiers personnels, progression et espace disque | [Médias](../app/fauteuil/media/) |
@@ -47,7 +51,7 @@ flowchart LR
 | Modifier le schéma SQLite | [Initialisation de la base](../app/fauteuil/storage/database.py) |
 
 Garde les opérations du catalogue et des médias utilisables depuis Python sans
-objet HTTP. Les routes adaptent leurs résultats pour WebKit. Les routes qui
+objet HTTP. Les routes renvoient des réponses décodées par le client Swift. Les routes qui
 pilotent les téléchargements passent par le client du socket. Les structures de
 suivi des tâches sont détenues par le processus de téléchargement. Le client
 et le [serveur du socket](../app/fauteuil/downloads/worker.py) définissent
@@ -67,7 +71,7 @@ passerelle.
 
 Le lecteur envoie ses positions successivement pour préserver l’ordre entre la
 dernière position et l’événement de fin. En quittant Fauteuil, Swift laisse à
-WebKit jusqu’à trois secondes pour vider cette file avant d’arrêter la
+au lecteur jusqu’à trois secondes pour vider cette file avant d’arrêter la
 passerelle.
 
 La fin d’une vidéo ou la fermeture à **moins de 30 secondes** de la fin peut
@@ -92,12 +96,11 @@ les outils lancés pendant un téléchargement. Si le service devient
 indisponible, la passerelle continue de servir le catalogue et les fichiers
 personnels. Relancer Fauteuil redémarre les deux processus.
 
-Pour une vérification du rendu indépendante de ta bibliothèque, lance
-`python3 scripts/demo.py` et ouvre `http://127.0.0.1:8767/`. La démo sert des
-données fictives. Pour vérifier les frontières entre les processus, la lecture
-progressive et la suppression, lance `make test` à la racine. Les tests Python
-utilisent des fichiers temporaires et des services de test sur la boucle
-locale. Les tests JavaScript exercent le lecteur sans ouvrir l’application.
+Lance `make test-native` sur macOS pour exercer les vues SwiftUI et le lecteur
+AVKit avec deux vidéos de test et une base temporaire. La fenêtre de test reste
+en arrière-plan. `make test` vérifie le service de téléchargement, la lecture
+progressive et la suppression avec des fichiers temporaires sur la boucle
+locale. La démo web historique reste disponible avec `python3 scripts/demo.py`.
 
 Le [guide de contribution](../CONTRIBUTING.md) indique les commandes de
 compilation et les vérifications à joindre à une modification.

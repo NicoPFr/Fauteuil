@@ -27,6 +27,8 @@ def initialize():
         )
         if "genre" not in {row[1] for row in c.execute("pragma table_info(videos)")}:
             c.execute("alter table videos add column genre text not null default ''")
+        if "tags" not in {row[1] for row in c.execute("pragma table_info(videos)")}:
+            c.execute("alter table videos add column tags text not null default '[]'")
         c.execute(
             "create table if not exists video_synopses(id text primary key, description text, fetched_at real)"
         )
@@ -56,6 +58,16 @@ def initialize():
         )
         c.execute(
             "create table if not exists completed_playback(profile text,id text,finished_at real,primary key(profile,id))"
+        )
+        c.execute(
+            """create table if not exists hidden_resume(
+                profile text, id text, hidden_at real, primary key(profile,id)
+            )"""
+        )
+        c.execute(
+            """create table if not exists playback_preferences(
+                profile text primary key, autoplay integer not null, speed real not null
+            )"""
         )
         c.execute(
             "create table if not exists temporary_downloads(id text primary key,path text,created real)"
@@ -100,6 +112,13 @@ def initialize():
         c.execute(
             "create table if not exists youtube_playlist_items(profile text,playlist text,position integer,video text,primary key(profile,playlist,position))"
         )
+        c.execute("""create table if not exists followed_series(
+            id integer primary key, profile text not null, title text not null,
+            title_key text not null, channel text not null,
+            episode integer not null default 0, video_id text,
+            checked_at real not null default 0, check_failed integer not null default 0,
+            unique(profile, channel, title_key)
+        )""")
 
 
 def active_profile():

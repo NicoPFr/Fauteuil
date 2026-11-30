@@ -3,46 +3,36 @@
 import json
 import time
 
+from fauteuil.catalogue.taxonomy import genre_label, normalize_tags
 from fauteuil.storage.database import connect, db
-
-GENRE_LABELS = {
-    "film & animation": "Cinéma et animation",
-    "entertainment": "Divertissement",
-    "music": "Musique",
-    "sports": "Sport",
-    "gaming": "Jeux vidéo",
-    "education": "Éducation",
-    "science & technology": "Science et technologie",
-    "people & blogs": "Vlogs",
-}
-
-
-def genre_label(value):
-    if not isinstance(value, str):
-        return ""
-    value = value.strip()[:80]
-    return GENRE_LABELS.get(value.casefold(), value)
 
 
 def add(items):
     with connect() as connection:
-        connection.executemany(
-            """insert into videos(id,title,thumb,duration,channel,genre) values(?,?,?,?,?,?)
+        store_videos(connection, items)
+
+
+def store_videos(connection, items):
+    """Write metadata in the caller's transaction when updating a series."""
+    connection.executemany(
+        """insert into videos(id,title,thumb,duration,channel,genre,tags) values(?,?,?,?,?,?,?)
       on conflict(id) do update set title=excluded.title, thumb=excluded.thumb,
       duration=excluded.duration, channel=excluded.channel,
-      genre=coalesce(nullif(excluded.genre,''),videos.genre)""",
-            [
-                (
-                    item["id"],
-                    item.get("title", "Vidéo"),
-                    item.get("thumbnail", ""),
-                    item.get("duration") or 0,
-                    item.get("channel", "YouTube"),
-                    genre_label(item.get("genre")),
-                )
-                for item in items
-            ],
-        )
+      genre=coalesce(nullif(excluded.genre,''),videos.genre),
+      tags=coalesce(nullif(excluded.tags,'[]'),videos.tags)""",
+        [
+            (
+                item["id"],
+                item.get("title", "Vidéo"),
+                item.get("thumbnail", ""),
+                item.get("duration") or 0,
+                item.get("channel", "YouTube"),
+                genre_label(item.get("genre")),
+                json.dumps(normalize_tags(item.get("tags")), ensure_ascii=False),
+            )
+            for item in items
+        ],
+    )
 
 
 def remember_search(profile, term, items):
