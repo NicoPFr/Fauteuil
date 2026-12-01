@@ -11,6 +11,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var server: Process?
     private var keyboardMonitor: Any?
     private var episodeChecks: Task<Void, Never>?
+    private var historyChecks: Task<Void, Never>?
     private var instanceLock: Int32 = -1
     private var terminationPending = false
     private var ready = false
@@ -125,9 +126,16 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 ready = true
                 await model.reload()
                 model.refreshFeed()
-                episodeChecks = Task {
+                historyChecks = Task {
                     while !Task.isCancelled {
                         await model.refreshYouTubeHistory()
+                        let interval = model.youtubeHistory?.syncState == "syncing" ? 15 : 60
+                        do { try await Task.sleep(for: .seconds(interval)) }
+                        catch { break }
+                    }
+                }
+                episodeChecks = Task {
+                    while !Task.isCancelled {
                         await model.refreshEpisodes()
                         do { try await Task.sleep(for: .seconds(300)) }
                         catch { break }
@@ -259,6 +267,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
         episodeChecks?.cancel()
+        historyChecks?.cancel()
         if let server, server.isRunning { server.terminate() }
         if instanceLock >= 0 { close(instanceLock) }
     }

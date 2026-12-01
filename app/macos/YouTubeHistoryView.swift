@@ -1,11 +1,30 @@
 import SwiftUI
 
-struct YouTubeHistoryStatus: Decodable {
+struct YouTubeHistoryStatus: Decodable, Equatable {
     let profile: String
     let syncedAt: Double?
     let syncedVideoCount: Int
     let syncState: String
     let syncMessage: String
+
+    var authorizationTitle: String? {
+        switch syncState {
+        case "idle": "Activer l’historique YouTube"
+        case "expired", "one_time": "Renouveler l’accès"
+        default: nil
+        }
+    }
+}
+
+struct YouTubeHistoryAuthorizationButton: View {
+    @ObservedObject var model: CatalogueModel
+    let title: String
+
+    var body: some View {
+        Button(title) { model.connectGoogle(history: true) }
+            .buttonStyle(CinemaButtonStyle(prominent: true))
+            .disabled(model.connectingGoogle)
+    }
 }
 
 struct YouTubeHistoryView: View {
@@ -60,10 +79,6 @@ struct YouTubeHistoryView: View {
                 ProgressView("Google prépare l’historique…").controlSize(.small)
             case "error":
                 Text(status.syncMessage).foregroundStyle(CinemaPalette.quiet)
-                if status.syncMessage.contains("Data Portability API") {
-                    Link("Ouvrir Data Portability dans Google Cloud", destination: URL(string:
-                        "https://console.cloud.google.com/apis/library/dataportability.googleapis.com")!)
-                }
             case "ready":
                 Label("Synchronisation automatique active", systemImage: "checkmark.circle")
             case "expired", "one_time":
@@ -71,20 +86,16 @@ struct YouTubeHistoryView: View {
                      ? "Google demande une nouvelle autorisation pour les prochaines mises à jour."
                      : status.syncMessage)
                     .foregroundStyle(CinemaPalette.quiet)
-                authorizationButton("Renouveler l’accès")
             default:
                 Text("Choisis le compte YouTube que tu utilises pour tes abonnements et un accès de 30 ou 180 jours pour les mises à jour automatiques.")
                     .foregroundStyle(CinemaPalette.quiet)
-                authorizationButton("Autoriser l’historique YouTube")
+            }
+            if let title = status.authorizationTitle {
+                YouTubeHistoryAuthorizationButton(model: model, title: title)
             }
         } else {
             ProgressView().controlSize(.small).accessibilityLabel("Vérification de l’historique")
         }
     }
 
-    private func authorizationButton(_ title: String) -> some View {
-        Button(title) { model.connectGoogle(history: true) }
-            .buttonStyle(CinemaButtonStyle(prominent: true))
-            .disabled(model.connectingGoogle)
-    }
 }

@@ -1,8 +1,10 @@
 import io
 import json
+import threading
 import time
 import unittest
 import zipfile
+from contextlib import ExitStack
 from http.client import HTTPConnection
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import ANY, patch
@@ -102,6 +104,53 @@ class PortabilityHistoryTests(GatewayTestCase):
         portability.forget("default")
         self.assertNotIn("youtube_watched_at", self.request("/api/library")[0])
         self.assertEqual(self.secrets["google-refresh"], "untouched-subscription")
+
+    def test_worker_starts_after_consent_and_resumes_a_pending_archive(self):
+        add([{"id": ID, "title": "Sous les eaux", "duration": 900}])
+
+        def start_worker(cleanups):
+            closing = threading.Event()
+            worker = threading.Thread(target=portability.run_worker, args=(closing,), daemon=True)
+            worker.start()
+
+            def stop():
+                closing.set()
+                portability.wake_worker()
+                worker.join(timeout=3)
+                self.assertFalse(worker.is_alive())
+
+            cleanups.callback(stop)
+
+        def wait_until(condition):
+            deadline = time.monotonic() + 3
+            while not condition():
+                self.assertLess(time.monotonic(), deadline, "La synchronisation n’a pas avancé.")
+                time.sleep(0.01)
+
+        with ExitStack() as cleanups, patch.object(portability, "_authorized_api", return_value={
+            "archiveJobId": "fixture-pending", "accessType": "ACCESS_TYPE_TIME_BASED"
+        }):
+            start_worker(cleanups)
+            portability.register_grant("default", {
+                "scope": portability.SCOPE, "access_token": "fixture", "refresh_token": "fixture-reuse"
+            })
+            wait_until(lambda: portability._job("default")["job_id"] == "fixture-pending")
+
+        # A reopened app resumes a due archive after a temporary network failure.
+        db("update youtube_portability_jobs set run_after=?", (time.time() + 0.05,), write=True)
+        with patch.object(portability, "_authorized_api", side_effect=[
+            OSError("fixture: temporary network error"),
+            {"state": "COMPLETE", "exportTime": END, "urls": ["https://storage.googleapis.com/fixture"]},
+        ]) as api, patch.object(portability, "downloaded_watches", return_value={ID: timestamp(END)}):
+            with ExitStack() as cleanups:
+                start_worker(cleanups)
+                wait_until(lambda: portability.status("default")["sync_state"] == "error")
+                self.assertGreater(portability._job("default")["run_after"], time.time())
+                db("update youtube_portability_jobs set run_after=?", (time.time() + 0.05,), write=True)
+                portability.wake_worker()
+                wait_until(lambda: portability.status("default")["sync_state"] == "ready")
+            self.assertEqual(api.call_count, 2)
+        self.assertEqual(self.request("/api/library")[0]["youtube_watched_at"], timestamp(END))
 
 
 class ActivityArchiveTests(unittest.TestCase):

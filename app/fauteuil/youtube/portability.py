@@ -5,6 +5,7 @@ import functools
 import json
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import urllib.error
@@ -12,7 +13,7 @@ import urllib.parse as up
 import urllib.request
 from datetime import datetime, timezone
 
-from fauteuil.storage.database import connect, db
+from fauteuil.storage.database import active_profile, connect, db
 from fauteuil.storage.protected_snapshot import open_snapshot, seal_snapshot
 from fauteuil.youtube import google
 from fauteuil.youtube.portability_archive import ArchiveError, downloaded_watches, timestamp
@@ -21,9 +22,10 @@ RESOURCE = "myactivity.youtube"
 SCOPE = "https://www.googleapis.com/auth/dataportability." + RESOURCE
 API = "https://dataportability.googleapis.com/v1/"
 DAY = 86400
+ARCHIVE_CHECK_INTERVAL = 5 * 60
 JOB_ID = re.compile(r"[A-Za-z0-9_=-]{1,256}")
 _lock = threading.Lock()
-_workers = set()
+_wake = threading.Event()
 
 
 class ConsentExpired(Exception):
@@ -78,6 +80,7 @@ def register_grant(profile, response, client_id=None):
             (profile, grant),
         )
         _snapshot.cache_clear()
+    wake_worker()
 
 
 def forget(profile):
@@ -88,6 +91,7 @@ def forget(profile):
         google.keychain("delete", name=_credential_name(profile))
         google.keychain("delete", name=_key_name(profile))
         _snapshot.cache_clear()
+    wake_worker()
 
 
 def _job(profile):
@@ -219,7 +223,7 @@ def _initiate(profile, job):
     db("""update youtube_portability_jobs
           set job_id=?,access_type=?,requested_at=?,run_after=?,state='syncing',message=''
           where profile=? and grant_id=?""",
-       (ident, access_type, now, now + 15, profile, job["grant_id"]), write=True)
+       (ident, access_type, now, now + ARCHIVE_CHECK_INTERVAL, profile, job["grant_id"]), write=True)
 
 
 def _store(profile, job, response, watches):
@@ -272,7 +276,7 @@ def _advance(profile, job):
         response = _authorized_api(profile, job, f"archiveJobs/{job['job_id']}/portabilityArchiveState")
         state = response.get("state")
         if state == "IN_PROGRESS":
-            _update(profile, job, "syncing", "", time.time() + 30)
+            _update(profile, job, "syncing", "", time.time() + ARCHIVE_CHECK_INTERVAL)
         elif state == "COMPLETE":
             _store(profile, job, response, downloaded_watches(response.get("urls")))
         else:
@@ -290,7 +294,7 @@ def _advance(profile, job):
         if error.code == 403:
             reasons = {entry.get("reason") for entry in _provider_details(response)}
             if "SERVICE_DISABLED" in reasons:
-                message = "Active Data Portability API dans le projet Google utilisé pour Fauteuil."
+                message = "L’accès à l’historique est indisponible avec cette configuration Google."
             else:
                 message = "Google refuse l’accès à l’historique. Vérifie l’autorisation dans ton compte Google."
             when = time.time() + 3600
@@ -310,22 +314,26 @@ def _advance(profile, job):
                 time.time() + 300)
 
 
-def schedule(profile):
-    job = _job(profile)
-    if not job or job["state"] in ("expired", "one_time") or job["run_after"] > time.time():
-        return
-    with _lock:
-        if profile in _workers:
-            return
-        _workers.add(profile)
+def wake_worker():
+    _wake.set()
 
-    def advance():
+
+def run_worker(closing):
+    """Resume the active profile's persisted job independently of the UI."""
+    while not closing.is_set():
+        _wake.clear()
+        delay = None
         try:
-            current = _job(profile)
-            if current and current["grant_id"] == job["grant_id"] and current["run_after"] <= time.time():
-                _advance(profile, current)
-        finally:
-            with _lock:
-                _workers.remove(profile)
-
-    threading.Thread(target=advance, name="fauteuil-youtube-history", daemon=True).start()
+            profile = active_profile()
+            job = _job(profile)
+            if job and job["state"] not in ("expired", "one_time"):
+                remaining = job["run_after"] - time.time()
+                if remaining <= 0 and not closing.is_set():
+                    _advance(profile, job)
+                    continue
+                delay = min(ARCHIVE_CHECK_INTERVAL, max(0, remaining))
+        except sqlite3.Error:
+            # Keep the persisted job due so a temporary database error can be retried.
+            delay = 60
+        if not closing.is_set():
+            _wake.wait(delay)

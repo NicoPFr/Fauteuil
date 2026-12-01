@@ -130,6 +130,7 @@ struct SubscriptionsView: View {
         let catalogue = SubscriptionCatalogue(latest: model.subscriptions, channels: model.subscriptionChannels, library: model.library)
         VStack(alignment: .leading, spacing: 21) {
             header
+            historyAuthorization
             if let notice = model.subscriptionNotice, !notice.isEmpty,
                model.google?.connected == true || !catalogue.entries.isEmpty {
                 Text(notice).font(.callout).foregroundStyle(CinemaPalette.quiet)
@@ -142,6 +143,7 @@ struct SubscriptionsView: View {
                 else { results(catalogue.items(in: scope, channel: channel)) }
             }
         }
+        .task { await model.refreshYouTubeHistory() }
         .sheet(isPresented: $showingHistory) { YouTubeHistoryView(model: model) }
         .onChange(of: catalogue.channels.map(\.id)) { ids in
             if !channel.isEmpty && !ids.contains(channel) { channel = "" }
@@ -165,11 +167,27 @@ struct SubscriptionsView: View {
             Button("Historique YouTube", systemImage: "clock.arrow.circlepath") { showingHistory = true }
                 .buttonStyle(CinemaButtonStyle(prominent: false))
                 .fixedSize()
-            if model.google?.connected == true || !model.subscriptions.isEmpty {
-                Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
-                    .buttonStyle(CinemaButtonStyle(prominent: false)).disabled(model.refreshingFeed)
-            }
             if model.refreshingFeed { ProgressView().controlSize(.small).accessibilityLabel("Actualisation des abonnements") }
+        }
+    }
+
+    @ViewBuilder private var historyAuthorization: some View {
+        if model.google?.connected == true, let title = model.youtubeHistory?.authorizationTitle {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Retrouve les vidéos déjà vues sur YouTube")
+                    .font(.headline)
+                Text("Une autorisation Google suffit pour actualiser l’historique automatiquement. Les identifiants et dates de visionnage sont chiffrés sur ce Mac.")
+                    .font(.callout).foregroundStyle(CinemaPalette.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.connectingYouTubeHistory {
+                    ProgressView("Autorisation Google en cours…").controlSize(.small)
+                } else {
+                    YouTubeHistoryAuthorizationButton(model: model, title: title)
+                }
+                if let notice = model.historyNotice, !notice.isEmpty {
+                    Text(notice).font(.callout).foregroundStyle(CinemaPalette.copper)
+                }
+            }
         }
     }
 

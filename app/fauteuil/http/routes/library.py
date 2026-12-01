@@ -114,6 +114,7 @@ class LibraryRoutes:
             c.execute(
                 "insert or replace into settings values(?,?)", ("active_profile", pid)
             )
+        portability.wake_worker()
         return self.send_json({"ok": True})
 
     def delete_profile(self, d):

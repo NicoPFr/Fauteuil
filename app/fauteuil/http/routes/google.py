@@ -47,7 +47,7 @@ class GoogleRoutes:
         if not self.native_request():
             return self.send_error(403)
         profile = active_profile()
-        portability.schedule(profile)
+        portability.wake_worker()
         return self.send_json(self._history_status(profile))
 
     def google_disconnect_watch_history(self, data):

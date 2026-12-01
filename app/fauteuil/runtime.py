@@ -14,6 +14,7 @@ from fauteuil import config
 from fauteuil.downloads.client import DownloadClient, DownloadServiceUnavailable
 from fauteuil.http.server import GatewayServer
 from fauteuil.storage import database
+from fauteuil.youtube import portability
 
 
 @contextmanager
@@ -63,16 +64,27 @@ def serve():
         def quit_server(_signum, _frame):
             if not closing.is_set():
                 closing.set()
+                portability.wake_worker()
                 threading.Thread(target=server.shutdown, daemon=True).start()
 
         signal.signal(signal.SIGTERM, quit_server)
         signal.signal(signal.SIGINT, quit_server)
         # Finish schema changes before the worker opens the shared database.
         database.initialize()
+        threading.Thread(
+            target=portability.run_worker,
+            args=(closing,),
+            name="fauteuil-youtube-history",
+            daemon=True,
+        ).start()
         with ExitStack() as services:
             try:
                 server.downloads = services.enter_context(download_service())
             except (OSError, DownloadServiceUnavailable) as error:
                 # The gateway can still serve the catalogue and personal media.
                 print(error, file=sys.stderr)
-            server.serve_forever()
+            try:
+                server.serve_forever()
+            finally:
+                closing.set()
+                portability.wake_worker()

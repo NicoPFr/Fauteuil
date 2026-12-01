@@ -122,7 +122,6 @@ final class CatalogueModel: ObservableObject {
     private var collectionTask: Task<Void, Never>?
     private var feedTask: Task<Void, Never>?
     private var googleConnectionTask: Task<Void, Never>?
-    private var historyPolling: Task<Void, Never>?
     private var changingProfile = false
     private var detailHistory: [Video] = []
     private var seriesOrigin: (video: Video, collection: CollectionPage?, history: [Video])?
@@ -601,30 +600,20 @@ final class CatalogueModel: ObservableObject {
     func refreshYouTubeHistory() async {
         guard let profile = profiles?.active else { return }
         do {
-            let status: YouTubeHistoryStatus = try await api.post("api/google/watch-history/sync")
+            let status: YouTubeHistoryStatus = try await api.get("api/google/watch-history")
             guard !Task.isCancelled, profiles?.active == profile, status.profile == profile else { return }
             let previous = youtubeHistory?.syncedAt
-            youtubeHistory = status
+            if youtubeHistory != status { youtubeHistory = status }
             if status.syncedAt != previous { await reloadIndexedVideos() }
-            if status.syncState == "syncing" && historyPolling == nil {
-                historyPolling = Task {
-                    defer { historyPolling = nil }
-                    for _ in 0..<16 {
-                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
-                        await refreshYouTubeHistory()
-                        if youtubeHistory?.syncState != "syncing" { return }
-                    }
-                }
-            }
-        } catch {
-            if youtubeHistory == nil && !Task.isCancelled { historyNotice = error.localizedDescription }
-        }
+        } catch { /* The next status check will retry. */ }
     }
 
     func disconnectYouTubeHistory() async {
-        historyPolling?.cancel()
         do {
-            youtubeHistory = try await api.post("api/google/watch-history/disconnect")
+            let status: YouTubeHistoryStatus = try await api.post("api/google/watch-history/disconnect")
+            guard profiles?.active == status.profile else { return }
+            youtubeHistory = status
+            historyNotice = nil
             await reloadIndexedVideos()
         } catch { historyNotice = error.localizedDescription }
     }
@@ -716,7 +705,6 @@ final class CatalogueModel: ObservableObject {
         defer { changingProfile = false }
         do {
             let _: APIReply = try await api.post("api/profiles/select", body: ["id": id])
-            historyPolling?.cancel()
             youtubeHistory = nil
             historyNotice = nil
             navigate(.home)
