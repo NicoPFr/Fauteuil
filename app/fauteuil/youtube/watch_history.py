@@ -5,6 +5,7 @@ import re
 import time
 
 from fauteuil.storage.database import connect
+from fauteuil.youtube.portability import catalogued_portability_watches
 
 MAX_WATCH_HISTORY_BYTES = 16 * 1024 * 1024
 
@@ -69,4 +70,6 @@ def catalogued_watches(profile, video_ids):
                 (profile, *batch),
             )
             dates.update(rows)
+    for ident, watched_at in catalogued_portability_watches(profile, ids).items():
+        dates[ident] = max(watched_at, dates.get(ident, 0))
     return dates

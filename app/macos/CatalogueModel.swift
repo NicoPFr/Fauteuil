@@ -77,6 +77,9 @@ final class CatalogueModel: ObservableObject {
     @Published var playlists: [Playlist] = []
     @Published var profiles: Profiles?
     @Published private(set) var google: GoogleStatus?
+    @Published private(set) var youtubeHistory: YouTubeHistoryStatus?
+    @Published private(set) var connectingYouTubeHistory = false
+    @Published private(set) var historyNotice: String?
     @Published private(set) var connectingGoogle = false
     @Published private(set) var subscriptionNotice: String?
     @Published private(set) var googleNotice: String?
@@ -119,6 +122,7 @@ final class CatalogueModel: ObservableObject {
     private var collectionTask: Task<Void, Never>?
     private var feedTask: Task<Void, Never>?
     private var googleConnectionTask: Task<Void, Never>?
+    private var historyPolling: Task<Void, Never>?
     private var changingProfile = false
     private var detailHistory: [Video] = []
     private var seriesOrigin: (video: Video, collection: CollectionPage?, history: [Video])?
@@ -594,15 +598,35 @@ final class CatalogueModel: ObservableObject {
         } catch { report(error) }
     }
 
-    func importYouTubeHistory(_ file: URL) async throws -> YouTubeHistoryStatus {
-        guard let profile = profiles?.active else {
-            throw CatalogueAPI.Failure(text: "Aucun profil Fauteuil n’est actif.")
+    func refreshYouTubeHistory() async {
+        guard let profile = profiles?.active else { return }
+        do {
+            let status: YouTubeHistoryStatus = try await api.post("api/google/watch-history/sync")
+            guard !Task.isCancelled, profiles?.active == profile, status.profile == profile else { return }
+            let previous = youtubeHistory?.syncedAt
+            youtubeHistory = status
+            if status.syncedAt != previous { await reloadIndexedVideos() }
+            if status.syncState == "syncing" && historyPolling == nil {
+                historyPolling = Task {
+                    defer { historyPolling = nil }
+                    for _ in 0..<16 {
+                        do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                        await refreshYouTubeHistory()
+                        if youtubeHistory?.syncState != "syncing" { return }
+                    }
+                }
+            }
+        } catch {
+            if youtubeHistory == nil && !Task.isCancelled { historyNotice = error.localizedDescription }
         }
-        let history = try await Task.detached(priority: .utility) { try YouTubeHistoryImport.read(file) }.value
-        let status: YouTubeHistoryStatus = try await api.post("api/google/watch-history/import",
-            body: ["profile": profile, "videos": history], timeout: 90)
-        await reloadIndexedVideos()
-        return status
+    }
+
+    func disconnectYouTubeHistory() async {
+        historyPolling?.cancel()
+        do {
+            youtubeHistory = try await api.post("api/google/watch-history/disconnect")
+            await reloadIndexedVideos()
+        } catch { historyNotice = error.localizedDescription }
     }
 
     func refreshGoogle() async {
@@ -612,39 +636,47 @@ final class CatalogueModel: ObservableObject {
         }
     }
 
-    func connectGoogle() {
+    func connectGoogle(history: Bool = false) {
         guard googleConnectionTask == nil else { return }
         guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
-            googleNotice = "Ouvre la fenêtre de Fauteuil pour te connecter."
+            let message = "Ouvre la fenêtre de Fauteuil pour te connecter."
+            if history { historyNotice = message } else { googleNotice = message }
             return
         }
         let authorization = GoogleAuthorization(window: window)
         connectingGoogle = true
-        googleNotice = nil
+        connectingYouTubeHistory = history
+        if history { historyNotice = nil } else { googleNotice = nil }
         googleConnectionTask = Task {
             var state: String?
             var returnToWindow = false
             defer {
                 authorization.finish(returnToWindow: returnToWindow)
                 connectingGoogle = false
+                connectingYouTubeHistory = false
                 googleConnectionTask = nil
             }
             do {
-                let signIn: GoogleSignIn = try await api.post("api/google/start", body: ["native": true])
+                let signIn: GoogleSignIn = try await api.post("api/google/start",
+                    body: ["native": true, "purpose": history ? "history" : "subscriptions"])
                 state = signIn.state
                 try authorization.start(signIn)
                 for _ in 0..<270 {
-                    let status: GoogleStatus = try await api.get("api/google/status")
-                    google = status
+                    let status: GoogleStatus = try await api.get("api/google/status", query: ["state": signIn.state])
+                    if !history { google = status }
                     if status.status == "connected" && status.connected {
                         returnToWindow = true
-                        subscriptionNeedsConsent = false
-                        refreshFeed(force: true)
+                        if history {
+                            await refreshYouTubeHistory()
+                        } else {
+                            subscriptionNeedsConsent = false
+                            refreshFeed(force: true)
+                        }
                         return
                     }
                     if status.status == "error" {
                         returnToWindow = true
-                        googleNotice = status.message
+                        if history { historyNotice = status.message } else { googleNotice = status.message }
                         return
                     }
                     if let error = authorization.error { throw error }
@@ -654,10 +686,10 @@ final class CatalogueModel: ObservableObject {
             } catch {
                 if let state, !Task.isCancelled {
                     let _: APIReply? = try? await api.post("api/google/cancel", body: ["state": state])
-                    if let status: GoogleStatus = try? await api.get("api/google/status") { google = status }
+                    if !history, let status: GoogleStatus = try? await api.get("api/google/status") { google = status }
                 }
                 if !(error is CancellationError) && !Task.isCancelled {
-                    googleNotice = error.localizedDescription
+                    if history { historyNotice = error.localizedDescription } else { googleNotice = error.localizedDescription }
                 }
             }
         }
@@ -684,8 +716,12 @@ final class CatalogueModel: ObservableObject {
         defer { changingProfile = false }
         do {
             let _: APIReply = try await api.post("api/profiles/select", body: ["id": id])
+            historyPolling?.cancel()
+            youtubeHistory = nil
+            historyNotice = nil
             navigate(.home)
             await reload()
+            await refreshYouTubeHistory()
         } catch { report(error) }
     }
 

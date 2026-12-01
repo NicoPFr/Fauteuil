@@ -57,6 +57,8 @@ class GatewayHandler(
         "/api/profiles/delete": LibraryRoutes.delete_profile,
         "/api/google/setup": GoogleRoutes.google_setup,
         "/api/google/watch-history/import": GoogleRoutes.google_import_watch_history,
+        "/api/google/watch-history/sync": GoogleRoutes.google_sync_watch_history,
+        "/api/google/watch-history/disconnect": GoogleRoutes.google_disconnect_watch_history,
         "/api/google/settings": GoogleRoutes.google_settings,
         "/api/google/disconnect": GoogleRoutes.google_disconnect,
         "/api/google/start": GoogleRoutes.google_start,

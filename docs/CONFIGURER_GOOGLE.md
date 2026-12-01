@@ -19,9 +19,11 @@ Le secret client est conservé dans le trousseau macOS. Le jeton de renouvelleme
 
 ## Historique de visionnage YouTube
 
-Dans **Abonnements → Historique YouTube**, importe le fichier JSON de l’historique obtenu avec [Google Takeout](https://takeout.google.com/). Pour l’export, sélectionne **YouTube et YouTube Music**, conserve l’historique et choisis le format JSON. Décompresse l’archive puis sélectionne le fichier **watch-history.json**.
+Dans **Abonnements → Historique YouTube**, sélectionne **Autoriser l’historique YouTube**. Google demande un accès distinct pour l’activité YouTube. Donne accès au compte dont tu suis les chaînes et choisis 30 ou 180 jours pour les mises à jour automatiques.
 
-Fauteuil associe les vidéos par identifiant YouTube. Il garde l’identifiant et la date du visionnage dans ton profil local. Un nouvel import remplace l’ancien. Les positions et fins de lecture enregistrées par Fauteuil restent séparées.
+Fauteuil demande l’archive à Google, associe les visionnages aux identifiants des vidéos et les marque dans **Vues**. Les mises à jour sont automatiques pendant que Fauteuil fonctionne, au plus une fois par jour après le premier export. Les identifiants et dates sont conservés chiffrés sur ce Mac, avec une clé dans le Trousseau. **Supprimer l’historique synchronisé** efface cette copie et arrête les mises à jour du profil. Tu peux aussi gérer l’autorisation depuis ton [compte Google](https://myaccount.google.com/connections).
+
+Le client OAuth de bureau doit appartenir à un projet où **Data Portability API** est activée. Google exige une validation pour diffuser une application utilisant cette autorisation restreinte. En mode Test, les jetons Google expirent au bout de sept jours. [Configuration Data Portability](https://developers.google.com/data-portability/user-guide/configure-oauth) · [Exigences de validation Google](https://developers.google.com/data-portability/user-guide/overview)
 
 ## Sources officielles
 

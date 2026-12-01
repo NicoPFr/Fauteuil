@@ -45,6 +45,21 @@ def initialize():
             "create table if not exists playback(id text primary key,path text,current real,duration real,updated real)"
         )
         c.execute(
+            """create table if not exists youtube_portability_jobs(
+                profile text primary key, grant_id text not null,
+                job_id text not null default '', access_type text not null default '',
+                requested_at real not null default 0, watermark real not null default 0,
+                run_after real not null default 0, state text not null default 'syncing',
+                message text not null default ''
+            )"""
+        )
+        c.execute(
+            """create table if not exists youtube_portability_history(
+                profile text primary key, encrypted blob not null,
+                synced_at real not null, video_count integer not null
+            )"""
+        )
+        c.execute(
             "create table if not exists settings(key text primary key,value text)"
         )
         c.execute(

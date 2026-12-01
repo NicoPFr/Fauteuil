@@ -76,23 +76,6 @@ struct NativeSmoke {
                     "Le catalogue combine le filtre par thème et la recherche sans accents.")
     }
 
-    private static func verifyYouTubeTakeout() throws {
-        let json = """
-        [
-          {"titleUrl":"https://www.youtube.com/watch?v=abcdefghijk", "time":"2024-01-03T00:00:00.234Z", "products":["YouTube"]},
-          {"titleUrl":"https://youtu.be/abcdefghijk", "time":"2024-01-03T00:00:00Z"},
-          {"titleUrl":"https://www.youtube.com/results?search_query=demo", "time":"2024-01-03T00:00:00Z"},
-          {"titleUrl":"https://example.com/watch?v=otherVideo1", "time":"2024-01-03T00:00:00Z"},
-          {"titleUrl":"https://www.youtube.com/watch?v=otherVideo1", "time":"2024-01-03T00:00:00Z", "details":[{"name":"From Google Ads"}]}
-        ]
-        """
-        let records = try YouTubeHistoryImport.parse(Data(json.utf8))
-        try require(records.count == 1, "Importe uniquement les visionnages YouTube valides, une fois par vidéo.")
-        let recent = try Date("2024-01-03T00:00:00Z", strategy: .iso8601).timeIntervalSince1970 + 0.234
-        try require(abs((records["abcdefghijk"] ?? 0) - recent) < 0.01,
-                    "Un historique contenant plusieurs lectures doit garder la plus récente.")
-    }
-
     private static func verifySubscriptionCatalogue() throws {
         func video(_ properties: [String: Any]) throws -> Video {
             let item = properties.merging(["title": "Titre", "channel": "Créations du lac", "channelId": "lake"]) { current, _ in current }
@@ -169,7 +152,6 @@ struct NativeSmoke {
         window.layoutIfNeeded()
         await model.reload()
         try verifySubscriptionCatalogue()
-        try verifyYouTubeTakeout()
         try verifyViewingStatePropagation()
         try require(model.library.count == 3, "La bibliothèque de test doit contenir les trois vidéos.")
         try require(model.featuredVideos.count == 3, "Les vidéos doivent pouvoir être mises à l’affiche.")

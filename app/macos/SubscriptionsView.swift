@@ -142,7 +142,7 @@ struct SubscriptionsView: View {
                 else { results(catalogue.items(in: scope, channel: channel)) }
             }
         }
-        .sheet(isPresented: $showingHistory) { YouTubeHistoryImportView(model: model) }
+        .sheet(isPresented: $showingHistory) { YouTubeHistoryView(model: model) }
         .onChange(of: catalogue.channels.map(\.id)) { ids in
             if !channel.isEmpty && !ids.contains(channel) { channel = "" }
         }

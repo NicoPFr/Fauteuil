@@ -127,6 +127,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 model.refreshFeed()
                 episodeChecks = Task {
                     while !Task.isCancelled {
+                        await model.refreshYouTubeHistory()
                         await model.refreshEpisodes()
                         do { try await Task.sleep(for: .seconds(300)) }
                         catch { break }

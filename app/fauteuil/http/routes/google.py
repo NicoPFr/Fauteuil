@@ -17,7 +17,7 @@ from fauteuil import config
 from fauteuil.catalogue.metadata import add
 from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
 from fauteuil.storage.database import active_profile, connect, db
-from fauteuil.youtube import google
+from fauteuil.youtube import google, portability
 from fauteuil.youtube.google import (
     GOOGLE_RECONNECT_MESSAGE,
     OAUTH_TTL,
@@ -36,7 +36,26 @@ class GoogleRoutes:
     def google_watch_history(self, url):
         if not self.native_request():
             return self.send_error(403)
-        return self.send_json(watch_history_status(active_profile()))
+        return self.send_json(self._history_status(active_profile()))
+
+    def _history_status(self, profile):
+        state = portability.status(profile)
+        state["synced_video_count"] = state.pop("video_count")
+        return dict(watch_history_status(profile), profile=profile, **state)
+
+    def google_sync_watch_history(self, data):
+        if not self.native_request():
+            return self.send_error(403)
+        profile = active_profile()
+        portability.schedule(profile)
+        return self.send_json(self._history_status(profile))
+
+    def google_disconnect_watch_history(self, data):
+        if not self.native_request():
+            return self.send_error(403)
+        profile = active_profile()
+        portability.forget(profile)
+        return self.send_json(self._history_status(profile))
 
     def google_import_watch_history(self, data):
         if not self.native_request():
@@ -90,7 +109,16 @@ class GoogleRoutes:
                 return self.send_error(
                     400, "Cette demande de connexion a été remplacée."
                 )
-            if token:
+            if token and attempt.get("history_profile"):
+                try:
+                    portability.register_grant(attempt["history_profile"], token, attempt["client_id"])
+                    attempt["status"] = "connected"
+                    message = "L’historique YouTube est autorisé."
+                except (OSError, ValueError, TypeError) as error:
+                    message = str(error) if isinstance(error, ValueError) else (
+                        "L’autorisation de l’historique n’a pas pu être enregistrée."
+                    )
+            elif token:
                 if google.keychain("set", token["refresh_token"]):
                     with connect() as connection:
                         connection.execute(
@@ -242,7 +270,8 @@ class GoogleRoutes:
         return self.send_json(dict(snapshot, connected=refresh, notice=notice))
 
     def google_status(self, url):
-        if urllib.parse.parse_qs(url.query).get("check") == ["1"]:
+        query = urllib.parse.parse_qs(url.query)
+        if query.get("check") == ["1"]:
             google.google_access_token()
         with oauth_lock:
             settings = {row["key"]: row["value"] for row in db(
@@ -252,7 +281,10 @@ class GoogleRoutes:
             client = settings.get("google_client_id", "")
             configured = bool(client and google.keychain("get", name="google-client-secret"))
             refresh = bool(configured and google.keychain("get"))
-            attempt = next(iter(oauth_attempt.values()), {})
+            state = query.get("state", [""])[0] if self.native_request() else ""
+            attempt = oauth_attempt.get(state, {}) if state else next(
+                (entry for entry in oauth_attempt.values() if not entry.get("history_profile")), {}
+            )
             if (
                 attempt.get("status") == "pending"
                 and time.monotonic() > attempt["expires"]
@@ -265,6 +297,11 @@ class GoogleRoutes:
                 attempt.pop("verifier", None)
             status = attempt.get("status", "idle")
             message = attempt.get("message", "")
+            if state:
+                if not attempt:
+                    status, message = "error", "Cette tentative de connexion a expiré."
+                return self.send_json({"configured": configured, "connected": status == "connected",
+                                       "status": status, "message": message})
             pending = status in ("pending", "exchanging")
             connected = refresh and not pending and not settings.get("google_reconnect")
             if not pending and status != "error":
@@ -355,7 +392,10 @@ class GoogleRoutes:
 
     def google_start(self, d):
         native = d.get("native") is True
-        if native and not self.native_request():
+        history = d.get("purpose") == "history"
+        if (native or history) and not self.native_request():
+            return self.send_error(403)
+        if history and not native:
             return self.send_error(403)
         with oauth_lock:
             client = db("select value from settings where key='google_client_id'")
@@ -381,6 +421,7 @@ class GoogleRoutes:
                 "secret": secret,
                 "verifier": verifier,
                 "native": native,
+                "history_profile": active_profile() if history else None,
             }
             oauth_attempt.clear()
             oauth_attempt[state] = attempt
@@ -388,13 +429,15 @@ class GoogleRoutes:
             "client_id": client_id,
             "redirect_uri": config.OAUTH_REDIRECT,
             "response_type": "code",
-            "scope": "https://www.googleapis.com/auth/youtube.readonly",
+            "scope": portability.SCOPE if history else "https://www.googleapis.com/auth/youtube.readonly",
             "access_type": "offline",
             "prompt": "consent",
             "state": state,
             "code_challenge": challenge,
             "code_challenge_method": "S256",
         }
+        if history:
+            params["include_granted_scopes"] = "false"
         url = "https://accounts.google.com/o/oauth2/v2/auth?" + up.urlencode(params)
         if native:
             return self.send_json({"authorization_url": url, "state": state})

@@ -11,6 +11,7 @@ from fauteuil.media.library import (
 )
 from fauteuil.media.storage import storage_usage, unused_cover_cache
 from fauteuil.storage.database import active_profile, connect, db
+from fauteuil.youtube import portability
 
 
 class LibraryRoutes:
@@ -121,6 +122,8 @@ class LibraryRoutes:
             return self.send_json(
                 {"error": "Le profil Principal ne peut pas être supprimé."}
             )
+        if not isinstance(pid, str) or not db("select 1 from profiles where id=?", (pid,)):
+            return self.send_json({"error": "Profil introuvable."})
         with connect() as c:
             c.execute("delete from profiles where id=?", (pid,))
             c.execute("delete from watchlist_profile where profile=?", (pid,))
@@ -138,6 +141,7 @@ class LibraryRoutes:
                 "update settings set value='default' where key='active_profile' and value=?",
                 (pid,),
             )
+        portability.forget(pid)
         return self.send_json({"ok": True})
 
     def update_watchlist(self, d):
