@@ -4,10 +4,16 @@ La connexion sert à lire tes abonnements YouTube et à proposer leurs dernière
 
 ## Première connexion
 
-1. Dans Fauteuil, clique sur **Connecter Google**, puis **Ouvrir YouTube Data API**. Dans Google Cloud, crée ou sélectionne un projet et clique sur **Activer**.
-2. Depuis Fauteuil, clique sur **Configurer Fauteuil**. Donne le nom **Fauteuil** à l’application, indique ton adresse de contact et choisis **Externe**. Dans **Audience**, ajoute ensuite ton adresse Google à la liste des utilisateurs test.
-3. Clique sur **Créer un client Google**, choisis **Application de bureau**, puis télécharge le fichier **JSON** proposé par Google.
-4. Reviens dans Fauteuil, clique sur **Importer le fichier Google et se connecter** et choisis le fichier JSON. Autorise l’accès en lecture seule à YouTube dans la fenêtre Google.
+1. Dans **Abonnements**, clique sur **Configurer Google…** puis **Activer l’API YouTube dans Google Cloud…**. Crée ou sélectionne ton projet et active l’API.
+2. Dans **Google Auth Platform**, configure la présentation de l’application et l’audience. Si ton projet est en mode Test, ajoute ton adresse Google à la liste des utilisateurs test.
+3. Dans **Clients**, crée un client de type **Application de bureau** et télécharge son fichier JSON.
+4. Dans les réglages de Fauteuil, clique sur **Configurer Google…**, sélectionne le JSON et autorise l’accès en lecture seule à YouTube dans ton navigateur.
+
+## Reconnexion
+
+Clique sur **Reconnecter Google** depuis **Abonnements** lorsque Fauteuil indique que l’autorisation a expiré. Ton fichier OAuth reste enregistré dans le Trousseau. Si Fauteuil te demande de **Réimporter la configuration Google…**, sélectionne le même fichier JSON.
+
+Pour un projet de type Externe en mode Test, Google limite à sept jours le jeton de renouvellement utilisé pour les abonnements YouTube. [Expiration des jetons OAuth chez Google](https://developers.google.com/identity/protocols/oauth2#expiration)
 
 Le secret client est conservé dans le trousseau macOS. Le jeton de renouvellement est également dans le trousseau. Le flux d’autorisation utilise PKCE et redirige vers `127.0.0.1` sur le Mac.
 

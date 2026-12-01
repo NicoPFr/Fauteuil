@@ -9,6 +9,7 @@ struct CatalogueView: View {
     @State private var libraryFilter = ""
     @State private var libraryCategory = ""
     @State private var seriesFilter = ""
+    @State private var seriesTheme = ""
     @State private var seriesSection: SeriesSection = .all
     @State private var seasons: [String: Int] = [:]
     @State private var subscriptionChannel = ""
@@ -321,7 +322,7 @@ struct CatalogueView: View {
                 }.id("rail:Tes séries")
             }
             rail("Mes abonnements", videos: model.subscriptions)
-            rail("Séries suivies", videos: model.followed.compactMap(\.video))
+            followedShelf(model.followed)
             rail("Ajouts récents", videos: model.recent)
             rail("À découvrir", videos: model.trends)
             if !model.playlists.isEmpty {
@@ -360,52 +361,114 @@ struct CatalogueView: View {
     }
 
     @ViewBuilder private var seriesDestination: some View {
-        let terms = seriesFilter.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-        let filtering = !terms.isEmpty
-        let matches: (CatalogueGroup) -> Bool = { group in
-            let name = group.title + " " + group.videos.compactMap(\.channel).joined(separator: " ")
-            return terms.allSatisfy {
-                name.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
-            }
+        let terms = seriesFilter.split { !$0.isLetter && !$0.isNumber }
+        let groups = seriesSection == .channels ? [] : model.seriesGroups
+        let themes = orderedThemes(Set(groups.map(\.theme)))
+        let detected = groups.filter { group in
+            (seriesTheme.isEmpty || group.theme == seriesTheme) && matchesSeries(group, terms: terms)
         }
-        let detected = seriesSection == .channels ? [] : model.seriesGroups.filter(matches)
-        let channels = seriesSection == .programmes ? [] : model.channelGroups.filter(matches)
-        Picker("Afficher", selection: $seriesSection) {
-            ForEach(SeriesSection.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
-        }.pickerStyle(.segmented).labelsHidden().fixedSize()
-        HStack {
-            TextField("Filtrer les séries et les chaînes", text: $seriesFilter)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Filtrer les séries et les chaînes")
-            if filtering { Button("Effacer") { seriesFilter = "" } }
-        }.frame(maxWidth: 390)
-        if detected.isEmpty && channels.isEmpty && !filtering {
-            empty("Aucun regroupement dans cette vue. Les vidéos connues de Fauteuil sont analysées automatiquement.")
-        } else if detected.isEmpty && channels.isEmpty {
-            empty("Aucune série ou chaîne ne correspond à ce filtre.")
+        let channels = seriesSection == .programmes || !seriesTheme.isEmpty ? [] :
+            model.channelGroups.filter { matchesSeries($0, terms: terms) }
+        let followed = seriesSection == .channels ? [] : model.followed.filter { entry in
+            let group = entry.video.flatMap { model.seriesGroup(for: $0) }
+            let theme = group?.theme ?? entry.video?.theme
+            guard seriesTheme.isEmpty || theme == seriesTheme else { return false }
+            return matchesSeriesText(entry.title + " " + entry.channel, terms: terms) ||
+                group.map { matchesSeries($0, terms: terms) } == true
         }
-        if !detected.isEmpty {
-            sectionHeading("Séries détectées")
-            seriesGrid(detected)
-        }
-        if !filtering && seriesSection == .all && !model.followed.isEmpty {
-            sectionHeading("Séries suivies")
-            ForEach(model.followed) { entry in
-                HStack {
-                    Text(entry.title)
-                    Spacer()
-                    if let video = entry.video { Button("Dernier épisode") { model.open(video) } }
-                    Button("Ne plus suivre") {
-                        Task { await model.command("api/series/unfollow", body: ["id": entry.id]) }
-                    }
-                }
-            }
-        }
+        seriesFilters(themes)
+        followedShelf(followed)
+        themedSeries(detected)
         if !channels.isEmpty {
             sectionHeading("Par chaîne YouTube")
             seriesGrid(channels)
         }
-        if !filtering && seriesSection == .all { SeriesForm(model: model) }
+        if detected.isEmpty && channels.isEmpty && followed.isEmpty {
+            empty(terms.isEmpty && seriesTheme.isEmpty ? "Aucune série à afficher." : "Aucune série ne correspond à ces filtres.")
+        }
+        if terms.isEmpty && seriesTheme.isEmpty && seriesSection != .channels { SeriesForm(model: model) }
+    }
+
+    private func matchesSeries(_ group: CatalogueGroup, terms: [Substring]) -> Bool {
+        if terms.isEmpty { return true }
+        let channels = group.videos.compactMap(\.channel)
+        let tags = group.videos.flatMap { $0.tags ?? [] }
+        let text = ([group.title, group.theme] + channels + tags).joined(separator: " ")
+        return matchesSeriesText(text, terms: terms)
+    }
+
+    private func matchesSeriesText(_ text: String, terms: [Substring]) -> Bool {
+        terms.allSatisfy {
+            text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        }
+    }
+
+    private func orderedThemes(_ themes: Set<String>) -> [String] {
+        let other = "Autres séries"
+        return themes.subtracting([other]).sorted { $0.localizedStandardCompare($1) == .orderedAscending } +
+            (themes.contains(other) ? [other] : [])
+    }
+
+    private func seriesFilters(_ themes: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Picker("Afficher", selection: $seriesSection) {
+                ForEach(SeriesSection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                .onChange(of: seriesSection) { if $0 == .channels { seriesTheme = "" } }
+            ViewThatFits(in: .horizontal) {
+                HStack { seriesSearch; themePicker(themes) }
+                VStack(alignment: .leading, spacing: 9) { seriesSearch; themePicker(themes) }
+            }
+        }
+    }
+
+    private var seriesSearch: some View {
+        HStack {
+            TextField("Filtrer les séries et les chaînes", text: $seriesFilter)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Filtrer les séries et les chaînes")
+            if !seriesFilter.isEmpty { Button("Effacer") { seriesFilter = "" } }
+        }.frame(minWidth: 180, maxWidth: 340)
+    }
+
+    @ViewBuilder private func themePicker(_ themes: [String]) -> some View {
+        if !themes.isEmpty {
+            Picker("Thème", selection: $seriesTheme) {
+                Text("Tous les thèmes").tag("")
+                ForEach(themes, id: \.self) { Text($0).tag($0) }
+            }.fixedSize()
+        }
+    }
+
+    private func themedSeries(_ groups: [CatalogueGroup]) -> some View {
+        let byTheme = Dictionary(grouping: groups, by: \.theme)
+        return ForEach(orderedThemes(Set(byTheme.keys)), id: \.self) { theme in
+            VStack(alignment: .leading, spacing: 12) {
+                sectionHeading(theme)
+                seriesGrid(byTheme[theme] ?? [])
+            }
+        }
+    }
+
+    private func followedShelf(_ entries: [FollowedSeries]) -> some View {
+        Shelf(title: "Séries suivies", items: entries, cardWidth: 208) { entry in
+            followedCard(entry)
+        }.id("rail:Séries suivies")
+    }
+
+    private func followedCard(_ entry: FollowedSeries) -> some View {
+        let group = entry.video.flatMap { model.seriesGroup(for: $0) }
+        let subtitle = group?.subtitle ?? (entry.episode.flatMap { $0 > 0 ? "Épisode \($0)" : nil } ?? entry.channel)
+        return CoverButton(api: model.api, title: entry.title, subtitle: subtitle,
+                           path: group?.cover ?? entry.video?.thumbnail) {
+            returnAnchors[browseKey] = "rail:Séries suivies"
+            model.showFollowedSeries(entry)
+        }.contextMenu {
+            if let latest = entry.video { Button("Fiche du dernier épisode") { model.open(latest) } }
+            Button("Ne plus suivre") {
+                Task { await model.command("api/series/unfollow", body: ["id": entry.id]) }
+            }
+        }
     }
 
     @ViewBuilder private var playlistsDestination: some View {
@@ -423,15 +486,31 @@ struct CatalogueView: View {
 
     @ViewBuilder private var subscriptionsDestination: some View {
         let channels = Set(model.subscriptions.compactMap(\.channel)).sorted()
-        HStack {
-            Picker("Chaîne", selection: $subscriptionChannel) {
-                Text("Toutes").tag("")
-                ForEach(channels, id: \.self) { Text($0).tag($0) }
+        let videos = model.subscriptions.filter { subscriptionChannel.isEmpty || $0.channel == subscriptionChannel }
+        GoogleAccountSummary(model: model) { settings = true }
+        if !channels.isEmpty || model.google?.connected == true {
+            HStack {
+                if !channels.isEmpty {
+                    Picker("Chaîne", selection: $subscriptionChannel) {
+                        Text("Toutes").tag("")
+                        ForEach(channels, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
+                    .disabled(model.refreshingFeed)
+                if model.refreshingFeed {
+                    ProgressView().controlSize(.small).accessibilityLabel("Actualisation des abonnements")
+                }
             }
-            Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
-            Button("Compte Google…") { settings = true }
         }
-        grid(model.subscriptions.filter { subscriptionChannel.isEmpty || $0.channel == subscriptionChannel })
+        if let notice = model.subscriptionNotice, !notice.isEmpty,
+           model.google?.connected == true || !model.subscriptions.isEmpty {
+            empty(notice)
+        }
+        if videos.isEmpty && model.google?.connected == true && !model.refreshingFeed && model.subscriptionNotice == nil {
+            empty("Aucune vidéo longue à afficher.")
+        }
+        grid(videos)
     }
 
     @ViewBuilder private var filmsDestination: some View {
@@ -491,9 +570,10 @@ struct CatalogueView: View {
                     returnAnchors[browseKey] = "video:" + video.id
                     model.open(video)
                 }).id(key)
-                if key.hasPrefix("youtube:") {
+                if key.hasPrefix("youtube:") || key.hasPrefix("followed:") {
+                    if collection.videos.isEmpty { empty("Aucun épisode trouvé pour l’instant.") }
                     Button("Actualiser les épisodes", systemImage: "arrow.clockwise") {
-                        Task { await model.refreshEpisodes(force: true, series: key) }
+                        Task { await model.refreshEpisodes(force: true, series: key.hasPrefix("youtube:") ? key : nil) }
                     }.disabled(model.refreshingEpisodes)
                 }
             }
@@ -503,7 +583,6 @@ struct CatalogueView: View {
     private func detail(_ video: Video, width: CGFloat) -> some View {
         let wide = width >= 850
         let series = model.seriesGroup(for: video)
-        let related = model.relatedVideos(for: video)
         return VStack(alignment: .leading, spacing: 24) {
             ZStack(alignment: .bottomLeading) {
                 ArtworkBackdrop(api: model.api, artwork: video.thumbnail, wide: wide)
@@ -529,7 +608,19 @@ struct CatalogueView: View {
             }
             .frame(maxWidth: 760, alignment: .leading)
             .padding(.horizontal, wide ? 6 : 0)
-            rail(series == nil ? "Vidéos associées" : "Autres épisodes de la série", videos: related)
+            recommendations(video, series: series)
+        }
+    }
+
+    @ViewBuilder private func recommendations(_ video: Video, series: CatalogueGroup?) -> some View {
+        if let next = model.detailRecommendations?.next {
+            rail("À regarder ensuite", videos: [next])
+        }
+        if let series {
+            rail("Autres épisodes de la série", videos: model.otherEpisodes(for: video, in: series))
+        }
+        if let result = model.detailRecommendations, let items = result.recommendations {
+            rail(result.themed == true ? "Dans le même thème" : "À découvrir", videos: items)
         }
     }
 

@@ -8,7 +8,6 @@ struct SettingsView: View {
     @State private var profileName = ""
     @State private var playlistURL = ""
     @State private var importingCredentials = false
-    @State private var oauthPending = false
 
     var body: some View {
         VStack(spacing: 13) {
@@ -57,34 +56,15 @@ struct SettingsView: View {
                     }
                 }
                 Section("Compte Google") {
-                    if let connection = model.google {
-                        Text(connection.connected ? "Compte connecté" : "Compte déconnecté")
-                        if !connection.message.isEmpty && (!connection.configured || connection.status == "error") {
-                            Text(connection.message).font(.caption)
+                    GoogleAccountSummary(model: model) { importingCredentials = true }
+                    if model.google?.configured != true {
+                        Button("Activer l’API YouTube dans Google Cloud…") {
+                            Task { await model.command("api/google/setup", body: ["step": "api"], refresh: false) }
                         }
-                        if !connection.configured {
-                            Button("Ouvrir la configuration Google Cloud…") {
-                                Task { await model.command("api/google/setup", refresh: false) }
-                            }
-                            Button("Importer le fichier de configuration…") { importingCredentials = true }
-                        } else if connection.connected {
-                            Button("Se déconnecter") {
-                                Task {
-                                    await model.command("api/google/disconnect", refresh: false)
-                                    await model.refreshGoogle()
-                                    model.refreshFeed()
-                                }
-                            }
-                        } else {
-                            Button("Se connecter avec Google…") {
-                                Task {
-                                    await model.command("api/google/start", refresh: false)
-                                    oauthPending = true
-                                }
-                            }
-                        }
-                    } else {
-                        ProgressView().controlSize(.small)
+                        Link("Consulter le guide de connexion", destination: URL(string:
+                            "https://github.com/NicoPFr/Fauteuil/blob/main/docs/CONFIGURER_GOOGLE.md")!)
+                    } else if model.google?.connected == true {
+                        Button("Se déconnecter") { Task { await model.disconnectGoogle() } }
                     }
                 }
                 Section("Playlists") {
@@ -133,15 +113,6 @@ struct SettingsView: View {
             await model.refreshGoogle()
             await usage
         }
-        .task(id: oauthPending) {
-            guard oauthPending else { return }
-            repeat {
-                await model.refreshGoogle()
-                if model.google?.connected == true { model.refreshFeed(force: true); break }
-                if model.google?.status == "error" { break }
-                try? await Task.sleep(for: .seconds(2))
-            } while !Task.isCancelled
-        }
         .fileImporter(isPresented: $importingCredentials, allowedContentTypes: [.json]) { result in
             Task { await importGoogle(result) }
         }
@@ -163,9 +134,47 @@ struct SettingsView: View {
                   let id = installed["client_id"] as? String, let secret = installed["client_secret"] as? String else {
                 throw CatalogueAPI.Failure(text: "Sélectionne le fichier OAuth d’une application de bureau.")
             }
-            await model.command("api/google/settings", body: ["client_id": id, "client_secret": secret], refresh: false)
+            let _: APIReply = try await model.api.post("api/google/settings", body: ["client_id": id, "client_secret": secret])
             await model.refreshGoogle()
+            if model.google?.connected != true { model.connectGoogle() }
         } catch { model.report(error) }
+    }
+}
+
+struct GoogleAccountSummary: View {
+    @ObservedObject var model: CatalogueModel
+    let configure: () -> Void
+
+    var body: some View {
+        let status = model.google
+        VStack(alignment: .leading, spacing: 9) {
+            if model.connectingGoogle || status?.status == "pending" || status?.status == "exchanging" {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("Confirme la connexion dans ton navigateur.")
+                }
+            } else if let status {
+                if !status.configured {
+                    Button(status.status == "configuration_required" ? "Réimporter la configuration Google…" : "Configurer Google…",
+                           systemImage: "person.crop.circle.badge.plus", action: configure)
+                } else if !status.connected || model.subscriptionNeedsConsent {
+                    let reconnect = status.status == "reauthorize" || model.subscriptionNeedsConsent
+                    Button(reconnect ? "Reconnecter Google" : "Connecter Google", systemImage: "person.crop.circle.badge.plus") {
+                        model.connectGoogle()
+                    }
+                } else {
+                    Label("Google connecté", systemImage: "checkmark.circle")
+                }
+                if let notice = model.googleNotice, !notice.isEmpty {
+                    Text(notice).font(.callout).foregroundStyle(CinemaPalette.quiet)
+                } else if status.status != "connected", !status.message.isEmpty {
+                    Text(status.message).font(.callout).foregroundStyle(CinemaPalette.quiet)
+                }
+            } else {
+                Button("Vérifier la connexion Google") { Task { await model.refreshGoogle() } }
+            }
+        }
+        .buttonStyle(CinemaButtonStyle(prominent: false))
     }
 }
 

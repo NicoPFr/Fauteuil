@@ -61,7 +61,7 @@ def google_ssl_context():
     return context
 
 
-def google_access_token():
+def google_access_token(*, rejected=None):
     with google_refresh_lock:
         with oauth_lock:
             rows = db(
@@ -72,6 +72,7 @@ def google_access_token():
                 return None
             if (
                 settings.get("google_access")
+                and settings["google_access"] != rejected
                 and float(settings.get("google_expiry", 0)) > time.time() + 60
             ):
                 return settings["google_access"]

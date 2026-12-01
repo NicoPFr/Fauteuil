@@ -36,6 +36,18 @@ struct CatalogueGroup: Identifiable {
     let videos: [Video]
     var cover: String? { videos.first { $0.thumbnail?.isEmpty == false }?.thumbnail }
     var isChannel: Bool { id.hasPrefix("channel:") }
+    var theme: String {
+        let themes = videos.compactMap { video -> String? in
+            guard let theme = video.theme, !theme.isEmpty else { return nil }
+            return theme
+        }
+        let votes = Dictionary(grouping: themes, by: { $0 })
+        return votes.keys.sorted { first, second in
+            let a = votes[first]?.count ?? 0
+            let b = votes[second]?.count ?? 0
+            return a == b ? first.localizedStandardCompare(second) == .orderedAscending : a > b
+        }.first ?? "Autres séries"
+    }
     var subtitle: String {
         if isChannel { return videos.count == 1 ? "1 vidéo" : "\(videos.count) vidéos" }
         return videos.count == 1 ? "1 épisode" : "\(videos.count) épisodes"
@@ -56,12 +68,24 @@ final class CatalogueModel: ObservableObject {
     @Published var followed: [FollowedSeries] = []
     @Published var playlists: [Playlist] = []
     @Published var profiles: Profiles?
-    @Published var google: GoogleStatus?
+    @Published private(set) var google: GoogleStatus?
+    @Published private(set) var connectingGoogle = false
+    @Published private(set) var subscriptionNotice: String?
+    @Published private(set) var googleNotice: String?
+    @Published private(set) var subscriptionNeedsConsent = false
+    @Published private(set) var refreshingFeed = false
     @Published var preferences = PlaybackPreferences(autoplay: true, speed: 1)
     @Published var imports: [LocalImport] = []
     @Published var storage: StorageUsage?
     @Published var collection: CollectionPage?
-    @Published var detail: Video?
+    @Published var detail: Video? {
+        didSet {
+            guard detail?.id != oldValue?.id else { return }
+            recommendationTask?.cancel()
+            detailRecommendations = nil
+        }
+    }
+    @Published private(set) var detailRecommendations: NextVideo?
     @Published var playing: Video?
     @Published private(set) var openingVideo: Video?
     @Published private(set) var offlineDownloadID: String?
@@ -78,12 +102,14 @@ final class CatalogueModel: ObservableObject {
     var importFiles: (() -> Void)?
     var toggleFullScreen: (() -> Void)?
     private var detailTask: Task<Void, Never>?
+    private var recommendationTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
     private var hoverPreparation: Task<Void, Never>?
     private var hoveredVideoID: String?
     private var collectionTask: Task<Void, Never>?
     private var feedTask: Task<Void, Never>?
+    private var googleConnectionTask: Task<Void, Never>?
     private var changingProfile = false
     private var detailHistory: [Video] = []
     private var seriesOrigin: (video: Video, collection: CollectionPage?, history: [Video])?
@@ -177,6 +203,7 @@ final class CatalogueModel: ObservableObject {
         video.publishedAt = video.publishedAt ?? indexed.publishedAt
         video.sourceId = video.sourceId ?? indexed.sourceId
         video.seriesPosition = video.seriesPosition ?? indexed.seriesPosition
+        if video.theme?.isEmpty != false { video.theme = indexed.theme }
         return video
     }
 
@@ -184,15 +211,39 @@ final class CatalogueModel: ObservableObject {
         if let items: [Video] = try? await api.get("api/library"), !Task.isCancelled { library = items }
     }
 
-    func relatedVideos(for video: Video) -> [Video] {
-        let matches: [Video]
-        if let series = seriesGroup(for: video) { matches = series.videos }
-        else if let collection { matches = collection.videos }
-        else if let genre = video.genre, !genre.isEmpty {
-            matches = (recent + subscriptions + trends).filter { $0.genre == genre }
-        } else { matches = [] }
-        let key = video.sourceId ?? video.id
-        return Array(unique(matches).filter { ($0.sourceId ?? $0.id) != key }.prefix(12))
+    func otherEpisodes(for video: Video, in series: CatalogueGroup) -> [Video] {
+        let next = detailRecommendations?.next
+        let excluded = Set([video.sourceId ?? video.id, next.map { $0.sourceId ?? $0.id }].compactMap { $0 })
+        return Array(series.videos.filter { !excluded.contains($0.sourceId ?? $0.id) }
+            .sorted(by: Video.episodeOrder).prefix(12))
+    }
+
+    private func loadRecommendations(for video: Video) {
+        recommendationTask?.cancel()
+        var query = ["id": video.id, "related": "1"]
+        if let playlist = video.playlistId ?? collection?.playlistID, let position = video.position {
+            query["playlist"] = playlist
+            query["position"] = String(position)
+        }
+        recommendationTask = Task {
+            let result: NextVideo? = try? await api.get("api/next", query: query)
+            guard !Task.isCancelled, detail?.id == video.id else { return }
+            detailRecommendations = result
+        }
+    }
+
+    private func followedCollection(_ entry: FollowedSeries) -> CollectionPage {
+        if let video = entry.video, let group = seriesGroup(for: video) {
+            return CollectionPage(title: group.title, description: nil, videos: group.videos,
+                                  playlistID: nil, catalogueID: group.id)
+        }
+        return CollectionPage(title: entry.title, description: nil, videos: entry.video.map { [$0] } ?? [],
+                              playlistID: nil, catalogueID: "followed:" + String(entry.id))
+    }
+
+    func showFollowedSeries(_ entry: FollowedSeries) {
+        let page = followedCollection(entry)
+        showSeries(page.title, videos: page.videos, id: page.catalogueID)
     }
 
     func unique(_ videos: [Video]) -> [Video] {
@@ -237,18 +288,37 @@ final class CatalogueModel: ObservableObject {
     }
 
     func refreshFeed(force: Bool = false) {
-        guard feedTask == nil else { return }
+        if feedTask != nil {
+            guard force else { return }
+            feedTask?.cancel()
+        }
+        refreshingFeed = true
         feedTask = Task {
-            defer { feedTask = nil }
-            if let cached: Feed = try? await api.get("api/google/suggestions", query: ["cached": "1"]) {
+            defer {
+                if !Task.isCancelled { refreshingFeed = false; feedTask = nil }
+            }
+            async let account: Void = refreshGoogle()
+            if let cached: Feed = try? await api.get("api/google/suggestions", query: ["cached": "1"]), !Task.isCancelled {
                 subscriptions = cached.items
             }
-            async let fresh: Feed? = try? api.get("api/google/suggestions", query: force ? ["refresh": "1"] : [:])
-            async let popular: Items<Video>? = try? api.get("api/google/trending")
-            if let result = await fresh {
-                subscriptions = result.items
+            async let popular: Items<Video>? = try? api.get("api/google/trending", timeout: 45)
+            do {
+                let fresh: Feed = try await api.get("api/google/suggestions",
+                    query: force ? ["refresh": "1"] : [:], timeout: 180)
+                guard !Task.isCancelled else { return }
+                subscriptions = fresh.items
+                subscriptionNotice = fresh.notice
+                if fresh.connected != google?.connected { await refreshGoogle() }
+                if !Task.isCancelled {
+                    subscriptionNeedsConsent = fresh.connected == false && google?.configured == true
+                }
+            } catch {
+                if !Task.isCancelled { subscriptionNotice = "Impossible d’actualiser les abonnements YouTube." }
             }
-            trends = await popular?.items ?? []
+            let discoveries = await popular
+            guard !Task.isCancelled else { return }
+            if let discoveries { trends = discoveries.items }
+            await account
             await reloadIndexedVideos()
         }
     }
@@ -313,11 +383,17 @@ final class CatalogueModel: ObservableObject {
                 var preview: Video = try await api.get("api/details", query: ["id": video.id, "preview": "1"])
                 guard !Task.isCancelled else { return }
                 preview.position = video.position
-                detail = completeSeriesMetadata(preview, from: video)
+                let opened = completeSeriesMetadata(preview, from: video)
+                detail = opened
+                loadRecommendations(for: opened)
                 var full: Video = try await api.get("api/details", query: ["id": video.id])
                 guard !Task.isCancelled else { return }
                 full.position = video.position
-                detail = completeSeriesMetadata(full, from: video)
+                let updated = completeSeriesMetadata(full, from: video)
+                detail = updated
+                if updated.theme != opened.theme || updated.tags != opened.tags {
+                    loadRecommendations(for: updated)
+                }
             } catch { report(error) }
             if !Task.isCancelled { loadingDetails = false }
         }
@@ -364,10 +440,13 @@ final class CatalogueModel: ObservableObject {
             let items: [Video] = try await api.get("api/library")
             guard !Task.isCancelled, profiles?.active == updates.profile else { return }
             library = items
-            if let current = collection, let first = current.videos.first,
-               current.catalogueID?.hasPrefix("youtube:") == true, let updated = seriesGroup(for: first) {
-                collection = CollectionPage(title: updated.title, description: current.description, videos: updated.videos,
-                                            playlistID: nil, catalogueID: updated.id)
+            if let current = collection, let id = current.catalogueID {
+                if id.hasPrefix("followed:"), let entry = followed.first(where: { "followed:" + String($0.id) == id }) {
+                    collection = followedCollection(entry)
+                } else if id.hasPrefix("youtube:"), let first = current.videos.first, let updated = seriesGroup(for: first) {
+                    collection = CollectionPage(title: updated.title, description: current.description, videos: updated.videos,
+                                                playlistID: nil, catalogueID: updated.id)
+                }
             }
         } catch {
             if force { report(error) }
@@ -498,8 +577,53 @@ final class CatalogueModel: ObservableObject {
     }
 
     func refreshGoogle() async {
-        google = try? await api.get("api/google/status")
+        guard !connectingGoogle else { return }
+        if let status: GoogleStatus = try? await api.get("api/google/status"), !Task.isCancelled, !connectingGoogle {
+            google = status
+        }
     }
+
+    func connectGoogle() {
+        guard googleConnectionTask == nil else { return }
+        connectingGoogle = true
+        googleNotice = nil
+        googleConnectionTask = Task {
+            defer { connectingGoogle = false; googleConnectionTask = nil }
+            do {
+                let _: APIReply = try await api.post("api/google/start")
+                for _ in 0..<140 {
+                    let status: GoogleStatus = try await api.get("api/google/status")
+                    google = status
+                    if status.connected {
+                        subscriptionNeedsConsent = false
+                        refreshFeed(force: true)
+                        return
+                    }
+                    if status.status == "error" {
+                        googleNotice = status.message
+                        return
+                    }
+                    try await Task.sleep(for: .seconds(2))
+                }
+            } catch {
+                if !Task.isCancelled { googleNotice = error.localizedDescription }
+            }
+        }
+    }
+
+    func disconnectGoogle() async {
+        googleConnectionTask?.cancel()
+        do {
+            let _: APIReply = try await api.post("api/google/disconnect")
+            subscriptions = []
+            subscriptionNotice = nil
+            googleNotice = nil
+            subscriptionNeedsConsent = false
+            await refreshGoogle()
+            refreshFeed(force: true)
+        } catch { report(error) }
+    }
+
 
     func selectProfile(_ id: String) async {
         guard !changingProfile else { return }

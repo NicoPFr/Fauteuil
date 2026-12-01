@@ -3,6 +3,7 @@
 from urllib.parse import urlencode
 
 from fauteuil.catalogue.series import next_episode, normalized
+from fauteuil.catalogue.taxonomy import classify_video
 from fauteuil.catalogue.views import library_items
 from fauteuil.media.index import playback_source
 from fauteuil.youtube.playlists import playlist_entries
@@ -42,31 +43,45 @@ def playlist_next(profile, playlist, position, current_id, copies):
                          playlist_position=following["position"]))
 
 
-def recommendations(items, current):
+def recommendations(items, current, *, excluded=None, limit=4, themed_only=False):
     source = identity(current)
     series = current.get("series_id")
     channel = normalized(current.get("channel"))
-    tags = {normalized(tag) for tag in current.get("tag_labels", [])}
+    channel_id = current.get("channel_id")
+    topics = set(current.get("topics") or ())
+    generic_topics = {"Divertissement", "Vlogs", "Tutoriels et style"}
+    tags = {normalized(tag) for tag in current.get("tags", [])}
+    tags -= {"youtube", "video", "shorts", "vlog"}
     completed = {identity(item) for item in items if item.get("finished_at")}
 
-    def rank(item):
-        shared = tags & {normalized(tag) for tag in item.get("tag_labels", [])}
-        same_channel = channel and channel == normalized(item.get("channel"))
-        topic_match = bool(set(current.get("topics", [])) & set(item.get("topics", [])))
-        return (offline(current) and not offline(item), identity(item) in completed,
-                not same_channel, not topic_match, -len(shared), not item.get("watchlisted"),
+    ranked = []
+    for item in items:
+        ident = identity(item)
+        if ident in (source, excluded) or (series and item.get("series_id") == series):
+            continue
+        shared_tags = tags & {normalized(tag) for tag in item.get("tags", [])}
+        shared_topics = (topics & set(item.get("topics") or ())) - generic_topics
+        if themed_only and not (shared_tags or shared_topics):
+            continue
+        other_channel_id = item.get("channel_id")
+        same_channel = (
+            channel_id == other_channel_id if channel_id and other_channel_id
+            else bool(channel and channel != "youtube" and channel == normalized(item.get("channel")))
+        )
+        rank = (offline(current) and not offline(item), ident in completed,
+                -len(shared_tags), -len(shared_topics), not same_channel, not item.get("watchlisted"),
                 not offline(item), not item.get("thumbnail"), item["title"].casefold())
+        ranked.append((rank, item))
 
-    candidates = [item for item in items if identity(item) != source and (not series or item.get("series_id") != series)]
     selected = {}
-    for item in sorted(candidates, key=rank):
+    for _, item in sorted(ranked, key=lambda entry: entry[0]):
         selected.setdefault(identity(item), item)
-        if len(selected) == 4:
+        if len(selected) == limit:
             break
     return [playable(item) for item in selected.values()]
 
 
-def end_of_video(profile, ident, playlist=None, position=None):
+def end_of_video(profile, ident, playlist=None, position=None, *, include_related=False):
     items = library_items(profile)
     copies = {}
     for item in sorted(items, key=lambda value: (not offline(value), not value.get("local"))):
@@ -81,6 +96,15 @@ def end_of_video(profile, ident, playlist=None, position=None):
         if following:
             following = playable(following)
     alternatives = []
+    if ident and include_related:
+        subject = current or classify_video({"id": ident})
+        exclude = identity(following) if following else None
+        themed = recommendations(items, subject, excluded=exclude, limit=12, themed_only=True)
+        return {
+            "next": following,
+            "recommendations": themed or recommendations(items, subject, excluded=exclude, limit=12),
+            "themed": bool(themed),
+        }
     if ident and (not following or (current and offline(current) and not offline(following))):
         alternatives = recommendations(items, current or {"id": ident})
     return {"next": following, "recommendations": alternatives}

@@ -7,6 +7,7 @@ import re
 import secrets
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.parse as up
 import urllib.request
@@ -169,45 +170,67 @@ class GoogleRoutes:
             return self.send_json(saved_subscription_feed())
 
         token = google.google_access_token()
-        if not token:
-            snapshot = saved_subscription_feed()
-            if db("select 1 from settings where key='google_reconnect'"):
-                return self.send_json(
-                    dict(snapshot, connected=False, notice=GOOGLE_RECONNECT_MESSAGE)
-                )
-            if google.keychain("get"):
-                return self.send_json(
-                    dict(
-                        snapshot,
-                        connected=True,
-                        notice="Impossible d’actualiser les abonnements YouTube pour le moment.",
-                    )
-                )
-            return self.send_json(
-                dict(
-                    snapshot,
-                    connected=False,
-                    notice="Connecte ton compte Google pour retrouver tes abonnements.",
-                )
-            )
-        try:
-            return self.send_json(
-                subscription_suggestions(token, force=query.get("refresh") == ["1"])
-            )
-        except (OSError, ValueError):
-            return self.send_json(
-                dict(
-                    saved_subscription_feed(),
-                    connected=True,
-                    notice="Impossible d’actualiser les abonnements YouTube pour le moment.",
-                )
-            )
+        force = query.get("refresh") == ["1"]
+        if token:
+            try:
+                try:
+                    result = subscription_suggestions(token, force=force)
+                except urllib.error.HTTPError as error:
+                    if error.code != 401:
+                        raise
+                    error.close()
+                    token = google.google_access_token(rejected=token)
+                    if not token:
+                        return self.google_feed_unavailable()
+                    result = subscription_suggestions(token, force=True)
+                return self.send_json(result)
+            except urllib.error.HTTPError as error:
+                with error:
+                    return self.google_feed_unavailable(error)
+            except (OSError, ValueError):
+                return self.google_feed_unavailable()
+        return self.google_feed_unavailable()
+
+    def google_feed_unavailable(self, error=None):
+        snapshot = saved_subscription_feed()
+        refresh = bool(google.keychain("get"))
+        if db("select 1 from settings where key='google_reconnect'"):
+            return self.send_json(dict(snapshot, connected=False, notice=GOOGLE_RECONNECT_MESSAGE))
+
+        reason = ""
+        if error is not None:
+            try:
+                details = json.load(error).get("error", {}).get("errors", [])
+                reason = (details[0].get("reason") or "") if details else ""
+            except (AttributeError, OSError, ValueError):
+                pass
+            if error.code == 401 or reason == "insufficientPermissions":
+                # Keep the existing snapshot, but prompt for consent for a new grant.
+                return self.send_json(dict(snapshot, connected=False, notice=GOOGLE_RECONNECT_MESSAGE))
+
+        notices = {
+            "accessNotConfigured": "L’API YouTube Data doit être activée dans le projet Google Cloud utilisé par Fauteuil.",
+            "quotaExceeded": "Le quota quotidien de l’API YouTube est atteint. Les derniers abonnements chargés restent disponibles.",
+        }
+        notice = notices.get(reason)
+        if not notice:
+            if refresh:
+                notice = "Impossible d’actualiser les abonnements YouTube pour le moment."
+            else:
+                notice = "Connecte ton compte Google pour retrouver tes abonnements."
+        return self.send_json(dict(snapshot, connected=refresh, notice=notice))
 
     def google_status(self, url):
         if urllib.parse.parse_qs(url.query).get("check") == ["1"]:
             google.google_access_token()
-        client = db("select value from settings where key='google_client_id'")
         with oauth_lock:
+            settings = {row["key"]: row["value"] for row in db(
+                "select key,value from settings where key in "
+                "('google_client_id','google_access','google_reconnect')"
+            )}
+            client = settings.get("google_client_id", "")
+            configured = bool(client and google.keychain("get", name="google-client-secret"))
+            refresh = bool(configured and google.keychain("get"))
             attempt = next(iter(oauth_attempt.values()), {})
             if (
                 attempt.get("status") == "pending"
@@ -221,29 +244,19 @@ class GoogleRoutes:
                 attempt.pop("verifier", None)
             status = attempt.get("status", "idle")
             message = attempt.get("message", "")
-            connected = (
-                bool(google.keychain("get"))
-                if status not in ("pending", "exchanging")
-                else False
-            )
-            if status in ("idle", "connected") and db(
-                "select 1 from settings where key='google_reconnect'"
-            ):
-                status, message, connected = (
-                    "reauthorize",
-                    GOOGLE_RECONNECT_MESSAGE,
-                    False,
-                )
-        configured = bool(
-            client
-            and client[0]["value"]
-            and google.keychain("get", name="google-client-secret")
-        )
+            pending = status in ("pending", "exchanging")
+            connected = refresh and not pending and not settings.get("google_reconnect")
+            if not pending and status != "error":
+                if client and not configured:
+                    status = "configuration_required"
+                    message = "La configuration Google doit être réimportée depuis ton fichier OAuth."
+                elif configured and (settings.get("google_reconnect") or (not refresh and settings.get("google_access"))):
+                    status, message = "reauthorize", GOOGLE_RECONNECT_MESSAGE
         return self.send_json(
             {
-                "client_id": client[0]["value"] if client else "",
+                "client_id": client,
                 "configured": configured,
-                "connected": connected,
+                "connected": bool(connected),
                 "status": status,
                 "message": message,
             }

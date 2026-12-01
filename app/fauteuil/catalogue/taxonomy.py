@@ -21,6 +21,12 @@ GENRE_LABELS = {
     "education": "Éducation",
     "science & technology": "Science et technologie",
     "people & blogs": "Vlogs",
+    "autos & vehicles": "Automobile",
+    "travel & events": "Voyages",
+    "news & politics": "Actualités et politique",
+    "howto & style": "Tutoriels et style",
+    "comedy": "Humour",
+    "pets & animals": "Animaux",
 }
 
 
@@ -52,6 +58,9 @@ YOUTUBE_GENRES = {
 # Narrow phrases give unclassified videos useful matches without guessing from
 # general words such as “live”, “game” or “film” in an unrelated title.
 TOPIC_TERMS = {
+    "Cuisine": r"voyage en cuisine|recettes? de|cuisine du monde|cooking|food tour",
+    "Automobile": r"moto en autonomie|course moto|rallye moto|rallye automobile|essai auto|motovlog|moto raid",
+    "Voyages": r"road trips?|carnets? de voyage|voyage en (?:train|moto|van)|travel vlog|tour du monde",
     "Cinéma": r"cinema|court metrage|long metrage|short film|bande annonce",
     "Animation": r"animation|anime|dessin anime|animated short",
     "Documentaires": r"documentaire[s]?|documentary|documentaries",
@@ -106,16 +115,20 @@ def classify_video(item):
     primary = "Cinéma" if genre == "Cinéma et animation" else genre
     labels = [primary] if primary else []
     title = str(item.get("title") or "")
-    words = " ".join([title, *tags])
+    words = " ".join([title, item.get("collection") or "", *tags])
     words = unicodedata.normalize("NFKD", words.casefold())
     words = "".join(char for char in words if not unicodedata.combining(char))
     words = re.sub(r"[^\w]+", " ", words.replace("_", " "))
+    inferred = []
     for topic, terms in TOPIC_TERMS.items():
-        if topic not in labels and re.search(rf"\b(?:{terms})\b", words):
-            labels.append(topic)
+        if re.search(rf"\b(?:{terms})\b", words):
+            inferred.append(topic)
+            if topic not in labels:
+                labels.append(topic)
     series = item.get("collection") if item.get("series_id") else None
     if not series and (match := NUMBERED_SERIES.match(title)):
         series = match[1].strip()
     keywords = normalize_tags([series, *labels, *HASHTAGS.findall(title), *tags])
     # Keep inferred tags out of the persisted source metadata.
-    return dict(item, genre=genre, tags=tags, topics=labels, tag_labels=keywords)
+    return dict(item, genre=genre, tags=tags, topics=labels, tag_labels=keywords,
+                theme=next(iter(inferred), genre))

@@ -50,6 +50,22 @@ class SeriesTest(GatewayTestCase):
             self.assertIsNone(end["next"])
             self.assertEqual([video["id"] for video in end["recommendations"]], [other])
 
+    def test_detail_recommendations_have_the_next_episode_and_thematic_alternatives(self):
+        add([
+            {"id": ident, "title": title, "channel": "Studio du lac", "duration": 900, "genre": genre, "tags": tags}
+            for ident, title, genre, tags in [
+                ("aaaaaaaaaaa", "Carnet du lac ► Ép. 1", "Travel & Events", ["Randonnée"]),
+                ("bbbbbbbbbbb", "Carnet du lac ► Ép. 2", "Voyages", ["Randonnée"]),
+                ("ccccccccccc", "Balade en montagne", "", ["randonnee"]),
+                ("ddddddddddd", "Tutoriel de mixage", "Musique", []),
+            ]
+        ])
+        result = self.request("/api/next?id=aaaaaaaaaaa&related=1")
+        self.assertEqual(result["next"]["id"], "bbbbbbbbbbb")
+        self.assertTrue(result["themed"])
+        self.assertEqual([item["id"] for item in result["recommendations"]], ["ccccccccccc"])
+        self.assertEqual(self.request("/api/next?id=aaaaaaaaaaa")["recommendations"], [])
+
     def test_newest_episode_from_channel_and_offline_cache(self):
         form = {
             "title": "Série & Cie",
@@ -130,6 +146,7 @@ class SeriesTest(GatewayTestCase):
         items = {row["id"]: row for row in self.request("/api/library")}
         arte = items["aaaaaaaaaaa"]
         self.assertEqual(arte["collection"], "Voyage en cuisine")
+        self.assertEqual(arte["theme"], "Cuisine")
         self.assertEqual(arte["series_id"], items["bbbbbbbbbbb"]["series_id"])
         self.assertIsNone(arte["season_number"])
         first = items["ddddddddddd"]

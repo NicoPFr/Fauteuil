@@ -201,7 +201,10 @@ class MediaRoutes:
             position = int(query.get("position", ["-1"])[0])
         except ValueError:
             position = None
-        return self.send_json(end_of_video(active_profile(), ident, playlist, position))
+        return self.send_json(end_of_video(
+            active_profile(), ident, playlist, position,
+            include_related=query.get("related") == ["1"],
+        ))
 
     def thumbnail(self, url):
         query = up.parse_qs(url.query)

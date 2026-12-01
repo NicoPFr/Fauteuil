@@ -103,11 +103,15 @@ struct NativeSmoke {
         try await until("La fiche n’a pas été chargée.") { !model.loadingDetails }
         try require(model.detail?.id == video.id && model.detail?.description?.isEmpty == false, "La fiche ne conserve pas les métadonnées.")
         try require(model.playing == nil, "Ouvrir une fiche a lancé la lecture.")
-        guard let related = model.detail.flatMap({ model.relatedVideos(for: $0).first }) else {
-            throw CatalogueAPI.Failure(text: "La fiche ne propose pas les épisodes de la série.")
+        try await until("Les recommandations de la fiche n’ont pas été chargées.") { model.detailRecommendations != nil }
+        guard let following = model.detailRecommendations?.next,
+              following.id.hasSuffix("/Épisode 2.mp4") else {
+            throw CatalogueAPI.Failure(text: "La fiche ne propose pas l’épisode suivant.")
         }
-        model.open(related)
-        try require(model.detail?.id == related.id, "La vignette liée n’ouvre pas sa fiche.")
+        try require(model.detailRecommendations?.recommendations?.first?.title == "Un autre film",
+                    "La fiche doit proposer d’autres vidéos même si un épisode suivant existe.")
+        model.open(following)
+        try require(model.detail?.id == following.id, "La vignette liée n’ouvre pas sa fiche.")
         model.back()
         try await until("Impossible de revenir à la fiche précédente.") { !model.loadingDetails && model.detail?.id == video.id }
         let next: NextVideo = try await api.get("api/next", query: ["id": video.id])

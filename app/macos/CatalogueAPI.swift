@@ -15,6 +15,7 @@ struct Video: Decodable, Identifiable {
     let channel: String?
     let genre: String?
     let tags: [String]?
+    var theme: String?
     let local: Bool?
     let downloaded: Bool?
     var kept: Bool?
@@ -65,7 +66,13 @@ struct Items<Item: Decodable>: Decodable { let items: [Item] }
 struct Feed: Decodable { let items: [Video]; let connected: Bool?; let notice: String? }
 struct Profile: Decodable, Identifiable { let id: String; let name: String; let avatar: String }
 struct Profiles: Decodable { let active: String; let profiles: [Profile] }
-struct FollowedSeries: Decodable, Identifiable { let id: Int; let title: String; let channel: String; let video: Video? }
+struct FollowedSeries: Decodable, Identifiable {
+    let id: Int
+    let title: String
+    let channel: String
+    let episode: Int?
+    let video: Video?
+}
 struct SeriesUpdates: Decodable { let profile: String; let items: [FollowedSeries] }
 struct PlaybackSource: Decodable {
     let id: String?
@@ -75,7 +82,11 @@ struct PlaybackSource: Decodable {
     let progressive: Bool?
 }
 struct DownloadStatus: Decodable { let percent: Double? }
-struct NextVideo: Decodable { let next: Video?; let recommendations: [Video]? }
+struct NextVideo: Decodable {
+    let next: Video?
+    let recommendations: [Video]?
+    let themed: Bool?
+}
 struct PlaybackPreferences: Decodable { var autoplay: Bool; var speed: Float }
 struct GoogleStatus: Decodable { let connected: Bool; let configured: Bool; let status: String; let message: String }
 struct LocalImport: Decodable, Identifiable {
