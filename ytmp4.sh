@@ -72,7 +72,13 @@ if [[ "${YT_CINEMA_PROGRESS:-0}" == 1 ]]; then
 fi
 ((NO_ARCHIVE)) || OPTS+=(--download-archive "$LOG_DIR/archive.txt")
 ((PLAYLIST)) || OPTS+=(--no-playlist)
-((SUBS)) && OPTS+=(--write-subs --sub-langs fr --sub-format vtt --embed-subs)
+if ((SUBS)); then
+  OPTS+=(--write-subs --sub-langs fr --sub-format vtt)
+  # Fauteuil reads the VTT sidecar and its bundled FFmpeg omits the mov_text encoder.
+  if [[ "${YT_CINEMA_PROGRESS:-0}" != 1 ]]; then
+    OPTS+=(--embed-subs)
+  fi
+fi
 status=0
 for url in "${URLS[@]}"; do yt-dlp "${OPTS[@]}" -- "$url" || status=1; done
 exit "$status"

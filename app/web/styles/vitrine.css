@@ -1,0 +1,240 @@
+.ambience-toggle {
+  padding: 8px 12px;
+  min-height: 36px;
+  border: 1px solid #fff5;
+  border-radius: 30px;
+  background: #1c1822eb;
+  color: #fff3dc;
+  box-shadow: 0 3px 10px #160e16a1;
+  font: 650 .82rem/1.2 -apple-system, BlinkMacSystemFont, sans-serif;
+  cursor: pointer;
+}
+.ambience-toggle::before { content: "♫"; margin-inline-end: .45em; }
+.ambience-toggle[aria-pressed="true"] { background: #f7e4b4; color: #35251c; }
+.ambience-toggle:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.ambience-toggle[hidden] { display: none; }
+.season-scene,
+.season-scene canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.season-scene canvas {
+  display: block;
+  filter: drop-shadow(1px 4px 3px #1f101655);
+}
+:where(.season-host) {
+  position: relative;
+  isolation: isolate;
+}
+.season-scene.season-header {
+  z-index: -1;
+  inset: 0 0 0 26%;
+  width: auto;
+  height: auto;
+  overflow: hidden;
+  mask-image: linear-gradient(90deg, transparent 3%, #000 46%);
+}
+body:has(> .season-edge) { isolation: isolate; }
+.season-scene.season-edge {
+  position: fixed;
+  z-index: -1;
+  inset: 24vh 0 0 auto;
+  width: clamp(55px, 8vw, 133px);
+  height: auto;
+  overflow: hidden;
+}
+.season-scene.season-edge::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  width: 90%;
+  height: 100%;
+  border-radius: 70% 0 0 48%;
+  background: radial-gradient(ellipse at 100% 50%, var(--vitrine-shade), transparent 66%);
+  pointer-events: none;
+}
+body.reading > .season-edge,
+body:has(#player.open) > .season-edge { display: none; }
+.season-scene.season-edge-left {
+  inset: 41vh auto 0 0;
+  width: clamp(50px, 5.8vw, 105px);
+  transform: scaleX(-1);
+  opacity: .89;
+}
+@media (max-width: 940px) {
+  .season-scene.season-edge-left { display: none; }
+}
+.theme-vitrine { display: none; }
+:root[data-appearance] .theme-vitrine {
+  display: block;
+  position: absolute;
+  z-index: 0;
+  inset: 0 0 0 var(--vitrine-start, 36%);
+  width: auto;
+  height: auto;
+  overflow: hidden;
+  pointer-events: none;
+  color: var(--vitrine-color);
+  background: linear-gradient(90deg, var(--vitrine-shade), transparent 44%),
+    var(--vitrine-pattern);
+  mask-image: linear-gradient(90deg, transparent, #000 16%);
+}
+.title-tableau {
+  position: absolute;
+  inset: 0 0 0 auto;
+  height: 100%;
+  width: min(34%, 190px);
+  z-index: -1;
+  pointer-events: none;
+  mask-image: linear-gradient(90deg, transparent, #000 42%);
+}
+.vitrine-lights {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(ellipse at 75% 46%, transparent 27%, var(--vitrine-shade) 46%, transparent 67%),
+    radial-gradient(circle, var(--vitrine-color) 0 1px, transparent 3px) 0 1px / 21px 13px repeat-x,
+    radial-gradient(circle, var(--vitrine-color) 0 1px, transparent 3px) 8px calc(100% - 1px) / 21px 13px repeat-x;
+  pointer-events: none;
+  opacity: .64;
+}
+.vitrine-lights::before,
+.vitrine-lights::after {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  background: radial-gradient(circle, var(--vitrine-color) 0 1px, transparent 3px) 0 0 / 67px 58px,
+    radial-gradient(circle, var(--vitrine-color) 0 2px, transparent 4px) 18px 24px / 103px 89px;
+  mask-image: radial-gradient(ellipse at 65% 50%, #000, transparent 65%);
+  opacity: .6;
+}
+.vitrine-lights::after {
+  inset: -10%;
+  background: conic-gradient(from -35deg at 75% 60%, transparent 0deg 7deg,
+    var(--vitrine-shade) 10deg 15deg, transparent 22deg 309deg,
+    var(--vitrine-shade) 320deg 324deg, transparent 331deg);
+  opacity: .9;
+}
+:root[data-ambience-light="evening"] .vitrine-lights::after {
+  background: radial-gradient(ellipse at 76% 57%, #f5b759c5, transparent 39%),
+    radial-gradient(ellipse at 53% 96%, #9474c88c, transparent 52%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .vitrine-lights::before { animation: vitrine-drift 17s ease-in-out infinite alternate; }
+  .vitrine-lights::after {
+    animation: ambience-glow 10s ease-in-out infinite alternate;
+  }
+  .season-scene canvas {
+    transition: transform .32s ease-out;
+  }
+  .season-scene canvas:first-of-type {
+    transform: translate(calc(var(--ambience-x, 0px) * .52), calc(var(--ambience-y, 0px) * .52));
+  }
+  .season-scene canvas:last-of-type {
+    transform: translate(calc(var(--ambience-x, 0px) * 1.32), calc(var(--ambience-y, 0px) * 1.32));
+  }
+  .season-edge::before { animation: edge-light 13s ease-in-out infinite alternate; }
+}
+@keyframes edge-light {
+  from { opacity: .28; transform: translateY(-9%) scaleY(.82); }
+  to { opacity: .88; transform: translateY(9%) scaleY(1.12); }
+}
+@keyframes ambience-glow {
+  from { opacity: .46; transform: translateX(-3%); }
+  to { opacity: .86; transform: translateX(4%); }
+}
+@keyframes vitrine-drift {
+  from { transform: translate(-2%, -1%); opacity: .52; }
+  to { transform: translate(4%, 5%); opacity: .92; }
+}
+
+:root[data-appearance="spring"] {
+  --vitrine-emblem: "❀";
+  --vitrine-pattern: radial-gradient(ellipse, currentColor 0 1px, transparent 2px) 0 0 / 17px 21px,
+    repeating-conic-gradient(from 24deg at 88% 55%, transparent 0deg 19deg, var(--vitrine-shade) 20deg 24deg);
+}
+:root[data-appearance="summer"] {
+  --vitrine-emblem: "☀︎";
+  --vitrine-pattern: repeating-conic-gradient(at 72% 47%, transparent 0deg 13deg, var(--vitrine-shade) 14deg 17deg),
+    repeating-linear-gradient(0deg, transparent 0 17px, var(--vitrine-shade) 18px 20px);
+}
+:root[data-appearance="autumn"] {
+  --vitrine-emblem: "❧";
+  --vitrine-pattern: repeating-linear-gradient(124deg, transparent 0 14px, var(--vitrine-shade) 15px 19px),
+    repeating-linear-gradient(26deg, transparent 0 35px, var(--vitrine-shade) 36px 37px);
+}
+:root[data-appearance="winter"] {
+  --vitrine-emblem: "❄︎";
+  --vitrine-pattern: radial-gradient(circle, currentColor 0 1px, transparent 1.8px) 6px 0 / 37px 26px,
+    radial-gradient(circle, currentColor 0 1px, transparent 2px) 20px 9px / 29px 38px;
+}
+:root[data-appearance="valentine"] {
+  --vitrine-emblem: "♥︎";
+  --vitrine-pattern: repeating-linear-gradient(-43deg, transparent 0 6px, var(--vitrine-shade) 7px 10px),
+    radial-gradient(circle, currentColor 0 1px, transparent 2px) 0 0 / 33px 31px;
+}
+:root[data-appearance="carnival"] {
+  --vitrine-emblem: "✺";
+  --vitrine-pattern: repeating-conic-gradient(from 24deg at 76% 46%, transparent 0deg 8deg, var(--vitrine-shade) 9deg 15deg),
+    radial-gradient(ellipse, currentColor 0 1px, transparent 2px) 3px 4px / 19px 28px;
+}
+:root[data-appearance="easter"] {
+  --vitrine-emblem: "✿";
+  --vitrine-pattern: radial-gradient(ellipse, currentColor 0 2px, transparent 3px) 5px 5px / 29px 33px,
+    repeating-linear-gradient(32deg, transparent 0 18px, var(--vitrine-shade) 20px 29px);
+}
+:root[data-appearance="music"] {
+  --vitrine-emblem: "♫";
+  --vitrine-pattern: repeating-linear-gradient(0deg, transparent 0 8px, var(--vitrine-shade) 9px 10px, transparent 11px 18px),
+    repeating-radial-gradient(circle at 78% 48%, transparent 0 20px, var(--vitrine-shade) 22px 23px);
+}
+:root[data-appearance="bastille"] {
+  --vitrine-emblem: "✺";
+  --vitrine-pattern: linear-gradient(102deg, transparent 19%, #385ac674 31% 53%, #fff9 54% 55%, #d7526970 56% 79%, transparent 80%),
+    repeating-conic-gradient(at 80% 45%, transparent 0deg 14deg, var(--vitrine-shade) 15deg 18deg);
+}
+:root[data-appearance="halloween"] {
+  --vitrine-emblem: "☾";
+  --vitrine-pattern: repeating-conic-gradient(at 82% 48%, transparent 0deg 18deg, var(--vitrine-shade) 19deg 20deg),
+    repeating-radial-gradient(ellipse at 82% 48%, transparent 0 15px, var(--vitrine-shade) 17px 18px);
+}
+:root[data-appearance="christmas"] {
+  --vitrine-emblem: "✷";
+  --vitrine-pattern: repeating-linear-gradient(45deg, transparent 0 24px, var(--vitrine-shade) 25px 30px),
+    repeating-linear-gradient(-45deg, transparent 0 15px, var(--vitrine-shade) 16px 18px),
+    radial-gradient(circle, currentColor 0 1px, transparent 2px) 0 0 / 25px 31px;
+}
+:root[data-appearance="newyear"] {
+  --vitrine-emblem: "✹";
+  --vitrine-pattern: repeating-conic-gradient(at 75% 42%, transparent 0deg 9deg, var(--vitrine-shade) 10deg 12deg),
+    radial-gradient(circle, currentColor 0 1px, transparent 2px) 0 0 / 17px 29px;
+}
+:root[data-appearance="deco"] {
+  --vitrine-emblem: "◇";
+  --vitrine-pattern: repeating-conic-gradient(from 45deg at 78% 115%, transparent 0deg 11deg, var(--vitrine-shade) 12deg 15deg),
+    repeating-linear-gradient(0deg, transparent 0 27px, var(--vitrine-shade) 28px 29px);
+}
+:root[data-appearance="neon"] {
+  --vitrine-emblem: "△";
+  --vitrine-pattern: linear-gradient(155deg, transparent 44%, #f83cac75 45% 46%, transparent 47%),
+    repeating-linear-gradient(0deg, transparent 0 18px, var(--vitrine-shade) 20px 21px),
+    repeating-linear-gradient(90deg, transparent 0 18px, var(--vitrine-shade) 20px 21px);
+}
+:root[data-appearance="starlight"] {
+  --vitrine-emblem: "✦";
+  --vitrine-pattern: radial-gradient(circle, currentColor 0 1px, transparent 2px) 0 0 / 23px 29px,
+    radial-gradient(circle, currentColor 0 1px, transparent 2px) 9px 14px / 59px 47px,
+    repeating-radial-gradient(ellipse at 79% 48%, transparent 0 30px, var(--vitrine-shade) 31px 33px);
+}
+
+@media (max-width: 620px) {
+  .theme-vitrine { --vitrine-start: 37%; }
+  .season-scene.season-header { inset-inline-start: 16%; }
+}
+@media (forced-colors: active) {
+  .season-scene, .title-tableau { visibility: hidden; }
+}

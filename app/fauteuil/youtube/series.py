@@ -8,6 +8,7 @@ import time
 import unicodedata
 from urllib.parse import urlsplit
 
+from fauteuil.catalogue.series import EXTRA, hints, normalized, numbers, programme_key
 from fauteuil.catalogue.metadata import store_videos
 from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
 from fauteuil.storage.database import connect, db
@@ -135,6 +136,10 @@ def unfollow_series(profile, ident):
 
 
 def recent_uploads(channel):
+    return video_list(f"https://www.youtube.com/{channel}/videos")
+
+
+def video_list(source):
     raw = subprocess.check_output(
         [
             "yt-dlp",
@@ -150,7 +155,7 @@ def recent_uploads(channel):
             "--extractor-args",
             "youtube:lang=fr",
             "--",
-            f"https://www.youtube.com/{channel}/videos",
+            source,
         ],
         stderr=subprocess.DEVNULL,
         text=True,
@@ -162,12 +167,8 @@ def recent_uploads(channel):
     return data
 
 
-def newest_episode(series, uploads):
-    # Match the series name at the start, followed by a numbered episode marker.
-    number = re.compile(
-        rf"^{re.escape(series['title_key'])} (?:ep|episode) (\d{{1,4}})\b"
-    )
-    newest = None
+def upload_videos(uploads, channel):
+    """Use the same eligibility and metadata for followed and inferred series."""
     for entry in uploads["entries"]:
         if not isinstance(entry, dict):
             continue
@@ -180,31 +181,35 @@ def newest_episode(series, uploads):
             or duration <= 180
         ):
             continue
-        if entry.get("live_status") in ("is_live", "is_upcoming", "post_live"):
+        if entry.get("live_status") in ("is_live", "is_upcoming", "post_live") or re.search(
+            r"#shorts|\bshorts\b", title, re.I
+        ):
             continue
-        match = number.match(title_key(title))
-        if not match:
+        yield {
+            "id": ident,
+            "title": title,
+            "duration": duration,
+            "thumbnail": f"https://i.ytimg.com/vi/{ident}/hqdefault.jpg",
+            "channel": entry.get("channel") or uploads.get("channel") or uploads.get("title") or channel,
+            "channel_id": entry.get("channel_id") or uploads.get("channel_id") or "",
+            "published_at": entry.get("upload_date") or "",
+            **youtube_metadata(categories=entry.get("categories"), tags=entry.get("tags")),
+        }
+
+
+def matching_episodes(series, uploads):
+    key = programme_key(series["title"])
+    prefix = re.compile(rf"^{re.escape(key)} (?:ep|episode) (\d{{1,4}})\b")
+    for video in upload_videos(uploads, series["channel"]):
+        title = video["title"]
+        if EXTRA.search(normalized(title)):
             continue
-        episode = int(match[1])
-        if episode <= (newest[0] if newest else series["episode"]):
-            continue
-        newest = (
-            episode,
-            {
-                "id": ident,
-                "title": title,
-                "duration": duration,
-                "thumbnail": f"https://i.ytimg.com/vi/{ident}/hqdefault.jpg",
-                "channel": entry.get("channel")
-                or uploads.get("channel")
-                or uploads.get("title")
-                or series["channel"],
-                **youtube_metadata(
-                    categories=entry.get("categories"), tags=entry.get("tags")
-                ),
-            },
-        )
-    return newest
+        candidates = hints(video)
+        if any(programme_key(hint.title) == key and hint.episode is not None for hint in candidates):
+            season, episode, _ = numbers(title)
+            yield (season or 0, episode), video
+        elif match := prefix.match(programme_key(title)):
+            yield (0, int(match[1])), video
 
 
 def refresh_series(profile, force=False):
@@ -214,9 +219,14 @@ def refresh_series(profile, force=False):
     try:
         timestamp = time.time()
         uploads_by_channel = {}
-        rows = db("select * from followed_series where profile=?", (profile,))
+        rows = db(
+            """select f.*, v.title as episode_title from followed_series f
+               left join videos v on v.id=f.video_id where f.profile=?""",
+            (profile,),
+        )
         for series in rows:
-            if not force and timestamp - series["checked_at"] < CHECK_INTERVAL:
+            interval = 300 if series["check_failed"] else CHECK_INTERVAL
+            if not force and timestamp - series["checked_at"] < interval:
                 continue
             channel = series["channel"]
             if channel not in uploads_by_channel:
@@ -225,15 +235,19 @@ def refresh_series(profile, force=False):
                 except (OSError, ValueError, subprocess.SubprocessError):
                     uploads_by_channel[channel] = None
             uploads = uploads_by_channel[channel]
-            newest = newest_episode(series, uploads) if uploads is not None else None
+            matches = list(matching_episodes(series, uploads)) if uploads is not None else []
+            newest = max(matches, key=lambda match: match[0], default=None)
             with connect() as connection:
                 updated = connection.execute(
                     "update followed_series set checked_at=?, check_failed=? where id=? and profile=?",
                     (timestamp, int(uploads is None), series["id"], profile),
                 )
-                if newest and updated.rowcount:
-                    episode, video = newest
-                    store_videos(connection, [video])
+                if not newest or not updated.rowcount:
+                    continue
+                store_videos(connection, [matched for _, matched in matches])
+                (season, episode), video = newest
+                previous_season, _, _ = numbers(series["episode_title"] or "")
+                if (season, episode) > (previous_season or 0, series["episode"]):
                     connection.execute(
                         "update followed_series set episode=?, video_id=? where id=? and profile=?",
                         (episode, video["id"], series["id"], profile),

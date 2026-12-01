@@ -17,6 +17,7 @@ import time
 from fauteuil import config
 from fauteuil.downloads.cleanup import mark_job, retry_playback_cleanup
 from fauteuil.downloads.state import registry
+from fauteuil.downloads.startup import write_prepared_info
 from fauteuil.media.index import managed_downloads, playback_source
 from fauteuil.media.library import local_youtube_file
 from fauteuil.media.progress import record_progress as save_playback_progress
@@ -229,6 +230,8 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
         )
         if progressive:
             environment["YT_CINEMA_STREAM"] = "1"
+            if player_job:
+                write_prepared_info(video_id, stage)
         command = [
             str(config.DOWNLOADER_SCRIPT),
             "--no-archive",
@@ -353,6 +356,7 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
         shutil.rmtree(stage / "logs", ignore_errors=True)
         try:
             (stage / ".cinema-formats.json").unlink(missing_ok=True)
+            (stage / ".cinema-startup.json").unlink(missing_ok=True)
         except OSError:
             pass
         return dict(playback_source(path, temporary=not keep), kept=keep, local=False)
@@ -481,8 +485,8 @@ def progressive_source(video_id, start=0, wait_for_file=False):
             state = json.loads((stage / ".cinema-stream.json").read_text())
             manifest = (stage / "stream/index.m3u8").read_text()
             buffered = sum(float(n) for n in re.findall(r"#EXTINF:([0-9.]+)", manifest))
-            # A resume request needs a buffer after the saved position, capped by EOF.
-            if buffered < min(state["duration"], start + 8):
+            # Start as soon as one segment covers the requested position.
+            if buffered <= start and buffered < state["duration"]:
                 continue
             return {
                 "ok": True,

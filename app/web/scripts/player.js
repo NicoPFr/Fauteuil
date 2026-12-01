@@ -101,6 +101,17 @@ function clearNextEpisode() {
   movie.controls = true;
 }
 
+async function episodeSource(episode) {
+  if (episode.media_url) return episode;
+  const response = await fetch('/api/play', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: episode.id, start: episode.start || 0 })
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok || !result.media_url) throw Error(result.error || 'Impossible de lire l’épisode suivant.');
+  return { ...episode, ...result, id: result.id || episode.id, detail_id: episode.id };
+}
+
 async function startNextEpisode() {
   if (!nextEpisode || playNextButton.disabled) return;
   const episode = nextEpisode;
@@ -109,13 +120,7 @@ async function startNextEpisode() {
   playNextButton.disabled = true;
   document.querySelector('#nextEpisodeCountdown').textContent = 'Préparation de l’épisode suivant…';
   try {
-    let source = episode;
-    if (!source.media_url) {
-      const response = await fetch('/api/play', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id: episode.id, start: episode.start || 0 }) });
-      const result = await response.json();
-      if (!result.ok) throw Error(result.error || 'Impossible de lire l’épisode suivant.');
-      source = { ...episode, ...result, id: result.id || episode.id, detail_id: episode.id };
-    }
+    const source = await episodeSource(episode);
     if (generation !== playerGeneration) return;
     openPlayer(source);
   } catch (error) {
@@ -143,6 +148,7 @@ function cancelNextEpisode() {
 }
 
 function autoplayEnabled() {
+  if (playbackPreferences) return playbackPreferences.autoplay;
   try { return localStorage.getItem('fauteuil.autoplayNext') !== 'false'; }
   catch { return true; }
 }
@@ -179,7 +185,7 @@ function scheduleNextEpisode(episode) {
   movie.controls = false;
   (episode ? playNextButton : document.querySelector('#replayVideo')).focus({ preventScroll: true });
   if (!episode || !checkbox.checked) return;
-  const deadline = Date.now() + 15000;
+  const deadline = Date.now() + 5000;
   document.querySelector('#cancelNext').hidden = false;
   const countdown = document.querySelector('#nextEpisodeCountdown');
   const update = () => {
@@ -193,10 +199,16 @@ function scheduleNextEpisode(episode) {
 
 playNextButton.addEventListener('click', startNextEpisode);
 document.querySelector('#cancelNext').addEventListener('click', cancelNextEpisode);
-document.querySelector('#autoplayNext').addEventListener('change', event => {
-  try { localStorage.setItem('fauteuil.autoplayNext', String(event.target.checked)); } catch {}
-  if (event.target.checked && nextEpisode) scheduleNextEpisode(nextEpisode);
-  else cancelNextEpisode();
+document.querySelector('#autoplayNext').addEventListener('change', async event => {
+  const enabled = event.target.checked;
+  const generation = playerGeneration;
+  if (!enabled) cancelNextEpisode();
+  try {
+    const saved = await savePlaybackPreferences({ autoplay: enabled });
+    if (saved && enabled && generation === playerGeneration && nextEpisode) scheduleNextEpisode(nextEpisode);
+  } catch (error) {
+    if (generation === playerGeneration) document.querySelector('#nextEpisodeCountdown').textContent = error.message;
+  }
 });
 document.querySelector('#replayVideo').addEventListener('click', async event => {
   cancelNextEpisode();
@@ -224,6 +236,45 @@ function showPlayerError(message) {
   playerError.textContent = message;
   playerError.hidden = false;
 }
+
+function seekTo(position) {
+  if (!Number.isFinite(movie.duration) || movie.duration <= 0) return false;
+  movie.currentTime = Math.max(0, Math.min(movie.duration, position));
+  return true;
+}
+
+document.querySelector('#seekBack').addEventListener('click', () => seekTo(movie.currentTime - 10));
+document.querySelector('#seekForward').addEventListener('click', () => seekTo(movie.currentTime + 10));
+document.querySelector('#restartPlayer').addEventListener('click', () => {
+  if (seekTo(0)) movie.play().catch(() => {});
+});
+const nextInPlayback = document.querySelector('#nextInPlayback');
+nextInPlayback.addEventListener('click', async () => {
+  const generation = playerGeneration;
+  const wasPlaying = !movie.paused;
+  nextInPlayback.disabled = true;
+  nextInPlayback.textContent = 'Préparation…';
+  movie.pause();
+  try {
+    const episode = await lookupNextEpisode();
+    if (generation !== playerGeneration) return;
+    if (!episode) throw Error('Aucun épisode suivant disponible.');
+    const source = await episodeSource(episode);
+    if (generation !== playerGeneration) return;
+    // Keep the media registered when the next playlist entry repeats this video.
+    await reportProgress({ closing: source.path !== activePath });
+    if (generation === playerGeneration) openPlayer(source);
+  } catch (error) {
+    if (generation !== playerGeneration) return;
+    if (wasPlaying) await movie.play().catch(() => {});
+    showPlayerError(error.message);
+  } finally {
+    if (generation === playerGeneration) {
+      nextInPlayback.disabled = false;
+      nextInPlayback.textContent = 'Épisode suivant';
+    }
+  }
+});
 
 function reportProgress({ closing = false, ended = false } = {}) {
   if (!activePath || !Number.isFinite(playbackDuration || movie.duration) || (playbackDuration || movie.duration) <= 0) {
@@ -288,7 +339,12 @@ async function closePlayer({ toCatalogue = false } = {}) {
   else load();
 }
 
-function openPlayer({ id, path, media_url, start = 0, duration = 0, detail_id = id, playlist_id = '', playlist_position = -1 }) {
+function openPlayer({ id, path, media_url, start = 0, duration = 0, title = '', detail_id = id, playlist_id = '', playlist_position = -1 }) {
+  const heading = document.querySelector('#playerHeading');
+  if (heading) {
+    heading.textContent = title;
+    heading.hidden = !title;
+  }
   activeDetailId = detail_id;
   recoveringStream = false;
   activePlaylistId = playlist_id;
@@ -303,11 +359,20 @@ function openPlayer({ id, path, media_url, start = 0, duration = 0, detail_id = 
   completionReported = false;
   activeId = id;
   activePath = path;
+  nextInPlayback.hidden = true;
+  nextInPlayback.disabled = false;
+  nextInPlayback.textContent = 'Épisode suivant';
+  if (activePlaylistId || id?.startsWith('local:')) {
+    lookupNextEpisode().then(episode => {
+      if (generation === playerGeneration) nextInPlayback.hidden = !episode;
+    });
+  }
   lastReport = 0;
   playerError.hidden = true;
   movie.querySelectorAll('track').forEach(track => track.remove());
   movie.onloadedmetadata = () => {
     if (start >= 0 && start < movie.duration) movie.currentTime = start;
+    syncPlaybackSettings();
   };
   if (path) {
     const track = document.createElement('track');
@@ -447,6 +512,6 @@ document.addEventListener('keydown', event => {
   } else if ((key === 'arrowleft' || key === 'arrowright') && Number.isFinite(movie.duration)) {
     event.preventDefault();
     const offset = key === 'arrowleft' ? -10 : 10;
-    movie.currentTime = Math.max(0, Math.min(movie.duration, movie.currentTime + offset));
+    seekTo(movie.currentTime + offset);
   }
 });

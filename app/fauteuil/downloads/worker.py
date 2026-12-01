@@ -8,7 +8,7 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler
 
-from fauteuil.downloads import batches, cleanup, jobs
+from fauteuil.downloads import batches, cleanup, jobs, startup
 from fauteuil.downloads.state import registry
 
 
@@ -19,6 +19,8 @@ class WorkerServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 class WorkerHandler(BaseHTTPRequestHandler):
     OPERATIONS = {
         "download-status": jobs.download_status,
+        "warm-playback": startup.warm,
+        "prepared-details": startup.prepared_details,
         "active-stage": jobs.is_active_stage,
         "download": jobs.run_download,
         "play": jobs.progressive_source,

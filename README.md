@@ -17,10 +17,12 @@ Fauteuil rassemble **tes vidéos locales et tes playlists YouTube** dans une mé
 | **Organiser ta médiathèque** | Ajoute tes films et épisodes depuis leur emplacement. Fauteuil regroupe les séries par saison et ordonne les épisodes. |
 | **Suivre une playlist YouTube** | Colle le lien d’une playlist publique. Configure Google si tu veux retrouver tes abonnements et tes playlists personnelles. Les Shorts et les vidéos de trois minutes ou moins sont écartés des résultats. |
 | **Regarder tout de suite** | Quand le format le permet, la lecture commence pendant le téléchargement. En cas d’échec, Fauteuil prépare une copie temporaire. |
-| **Reprendre ou enchaîner** | Reprends à la dernière position ou passe à l’épisode suivant depuis le lecteur intégré. |
+| **Reprendre ou enchaîner** | Reprends à la dernière position. Le lecteur propose l’épisode suivant après cinq secondes, ou d’autres titres à la fin de la série. |
 | **Préparer une sélection hors ligne** | Conserve des titres ou une sélection. Fauteuil nettoie les copies temporaires après visionnage et laisse les fichiers personnels à leur emplacement. |
 
 ![Playlist dans Fauteuil avec épisodes ordonnés et état des copies hors ligne](docs/assets/playlists.jpg)
+
+Dans le lecteur, **Espace** met en pause ou reprend, **← / →** sautent dix secondes, **F** bascule le plein écran et **Échap** revient à la fiche ou quitte le plein écran.
 
 *Les deux captures utilisent une bibliothèque de démonstration.*
 
@@ -51,6 +53,6 @@ Apple n’a pas notarié la release. macOS peut demander une confirmation dans *
 
 L’interface utilise SwiftUI, AppKit et AVKit. Les services locaux utilisent Python et SQLite. Avec les outils en ligne de commande Xcode et Python 3.11 ou ultérieur, `make build` produit `build/Fauteuil.app`. `make universal` produit le bundle pour les deux architectures, et `make test` utilise Node.js pour les tests Web. La commande `python3 scripts/demo.py` présente une bibliothèque fictive sur le port 8767.
 
-[Architecture](docs/ARCHITECTURE.md) · [Contribuer](CONTRIBUTING.md) · [Kit de présentation](docs/press/README.md) · [Licence MIT](LICENSE)
+[Architecture](docs/ARCHITECTURE.md) · [Objectif produit](objectif.md) · [Contribuer](CONTRIBUTING.md) · [Kit de présentation](docs/press/README.md) · [Licence MIT](LICENSE)
 
 *Fauteuil est un projet indépendant.*

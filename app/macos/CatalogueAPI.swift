@@ -23,11 +23,16 @@ struct Video: Decodable, Identifiable {
     let progress: Progress?
     let addedAt: Double?
     let finishedAt: Double?
-    let collection: String?
-    let seriesId: String?
-    let seasonNumber: Int?
-    let sourceId: String?
+    var collection: String?
+    var seriesId: String?
+    var seasonNumber: Int?
+    var episodeNumber: Int?
+    var publishedAt: String?
+    let channelId: String?
+    var sourceId: String?
     var position: Int?
+    var seriesPosition: Int?
+    let playlistId: String?
     let start: Double?
     let notice: String?
 
@@ -61,6 +66,7 @@ struct Feed: Decodable { let items: [Video]; let connected: Bool?; let notice: S
 struct Profile: Decodable, Identifiable { let id: String; let name: String; let avatar: String }
 struct Profiles: Decodable { let active: String; let profiles: [Profile] }
 struct FollowedSeries: Decodable, Identifiable { let id: Int; let title: String; let channel: String; let video: Video? }
+struct SeriesUpdates: Decodable { let profile: String; let items: [FollowedSeries] }
 struct PlaybackSource: Decodable {
     let id: String?
     let path: String
@@ -69,7 +75,7 @@ struct PlaybackSource: Decodable {
     let progressive: Bool?
 }
 struct DownloadStatus: Decodable { let percent: Double? }
-struct NextVideo: Decodable { let next: Video? }
+struct NextVideo: Decodable { let next: Video?; let recommendations: [Video]? }
 struct PlaybackPreferences: Decodable { var autoplay: Bool; var speed: Float }
 struct GoogleStatus: Decodable { let connected: Bool; let configured: Bool; let status: String; let message: String }
 struct LocalImport: Decodable, Identifiable {
@@ -137,6 +143,12 @@ struct CatalogueAPI {
         outgoing.setValue("application/json", forHTTPHeaderField: "Content-Type")
         outgoing.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await request(outgoing)
+    }
+
+    func warmPlayback(for video: Video) async {
+        guard !video.offline,
+              video.id.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil else { return }
+        let _: APIReply? = try? await post("api/play/warm", body: ["id": video.id], timeout: 5)
     }
 
     private func request<T: Decodable>(_ outgoing: URLRequest) async throws -> T {

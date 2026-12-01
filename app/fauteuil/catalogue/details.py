@@ -52,9 +52,11 @@ def local_details(profile, path, requested_id):
     )
     meta = video_metadata(path)
     tags = meta["tags"]
+    source_id = embedded_youtube_id(tags)
     return classify_video(
         {
             "id": requested_id,
+            "source_id": source_id,
             "title": display_title(path),
             "local": True,
             "description": tags.get("synopsis")
@@ -62,7 +64,7 @@ def local_details(profile, path, requested_id):
             or "Vidéo locale de votre bibliothèque.",
             "channel": tags.get("artist") or path.parent.name,
             "duration": int(meta["duration"]),
-            **video_tags(tags, embedded_youtube_id(tags)),
+            **video_tags(tags, source_id),
             "thumbnail": local_cover_url(path),
             "watchlisted": saved,
             "progress": dict(progress[0]) if progress else None,
@@ -109,7 +111,7 @@ def downloaded_details(profile, entry):
     )
 
 
-def remote_details(profile, video_id, preview=False):
+def remote_details(profile, video_id, preview=False, prepared=None):
     saved = db(
         "select title,thumb,duration,channel from watchlist_profile where profile=? and id=?",
         (profile, video_id),
@@ -148,42 +150,34 @@ def remote_details(profile, video_id, preview=False):
         )
     else:
         try:
-            command = [
-                "yt-dlp",
-                "--no-warnings",
-                "--extractor-args",
-                "youtube:lang=fr",
-                "--dump-single-json",
-                "--skip-download",
-                "--ignore-no-formats-error",
-                "--socket-timeout",
-                "5",
-                "--extractor-retries",
-                "0",
-                "https://www.youtube.com/watch?v=" + video_id,
-            ]
-            result = subprocess.run(command, capture_output=True, text=True, timeout=12)
-            if youtube_login_required(result.stderr):
-                details = dict(catalogued[0]) if catalogued else {"title": "Vidéo YouTube"}
-                return classify_video(
-                    dict(
-                        details,
-                        id=video_id,
-                        description=synopsis.get("description", ""),
-                        thumbnail=details.get("thumb", ""),
-                        youtube_state="auth_required",
-                        watchlisted=bool(saved),
-                        progress=dict(progress[0]) if progress else None,
-                        notice=YOUTUBE_LOGIN_MESSAGE,
+            data = prepared(video_id) if prepared else None
+            if data is None:
+                command = [
+                    "yt-dlp", "--no-warnings", "--extractor-args", "youtube:lang=fr",
+                    "--dump-single-json", "--skip-download", "--ignore-no-formats-error",
+                    "--socket-timeout", "5", "--extractor-retries", "0",
+                    "https://www.youtube.com/watch?v=" + video_id,
+                ]
+                result = subprocess.run(command, capture_output=True, text=True, timeout=12)
+                if youtube_login_required(result.stderr):
+                    details = dict(catalogued[0]) if catalogued else {"title": "Vidéo YouTube"}
+                    return classify_video(
+                        dict(
+                            details, id=video_id, description=synopsis.get("description", ""),
+                            thumbnail=details.get("thumb", ""), youtube_state="auth_required",
+                            watchlisted=bool(saved), progress=dict(progress[0]) if progress else None,
+                            notice=YOUTUBE_LOGIN_MESSAGE,
+                        )
                     )
-                )
-            result.check_returncode()
-            data = json.loads(result.stdout)
+                result.check_returncode()
+                data = json.loads(result.stdout)
             details = {
                 "id": video_id,
                 "title": data.get("title") or "Vidéo YouTube",
                 "description": (data.get("description") or "")[:12000],
                 "channel": data.get("channel") or data.get("uploader") or "YouTube",
+                "channel_id": data.get("channel_id") or "",
+                "published_at": data.get("upload_date") or "",
                 "duration": data.get("duration") or 0,
                 "thumbnail": data.get("thumbnail") or "",
                 **youtube_metadata(
@@ -224,7 +218,7 @@ def remote_details(profile, video_id, preview=False):
     return classify_video(details)
 
 
-def title_details(profile, video_id, *, preview=False, prefer_local_id=False):
+def title_details(profile, video_id, *, preview=False, prefer_local_id=False, prepared=None):
     if video_id.startswith("local:"):
         path = pathlib.Path(video_id[6:]).resolve()
         if not is_local_video(path):
@@ -240,4 +234,4 @@ def title_details(profile, video_id, *, preview=False, prefer_local_id=False):
     download = next(managed_downloads(video_id), None)
     if download:
         return downloaded_details(profile, download)
-    return remote_details(profile, video_id, preview=preview)
+    return remote_details(profile, video_id, preview=preview, prepared=prepared)

@@ -10,8 +10,10 @@ import tempfile
 import threading
 import time
 import urllib.parse as up
+from collections import defaultdict
 
 from fauteuil import config
+from fauteuil.catalogue.series import normalized
 from fauteuil.media.native_scan import media_files
 from fauteuil.storage.database import connect, db
 from fauteuil.storage.files import regular_file_size
@@ -45,7 +47,7 @@ def video_metadata(path):
             and cached["tags"] is not None
         ):
             cached["tags"] = json.loads(cached["tags"])
-            if "genre" in cached["tags"]:
+            if {"genre", "title", "date"} <= cached["tags"].keys():
                 return cached
     try:
         command = [
@@ -53,7 +55,7 @@ def video_metadata(path):
             "-v",
             "error",
             "-show_entries",
-            "format=duration:format_tags=artist,description,synopsis,comment,genre:stream=codec_type,width,height:stream_disposition=attached_pic",
+            "format=duration:format_tags=artist,title,date,description,synopsis,comment,genre:stream=codec_type,width,height:stream_disposition=attached_pic",
             "-of",
             "json",
             str(path),
@@ -66,7 +68,8 @@ def video_metadata(path):
         container = data.get("format", {})
         info["duration"] = float(container.get("duration") or 0)
         info["tags"] = container.get("tags", {})
-        info["tags"].setdefault("genre", "")
+        for key in ("genre", "title", "date"):
+            info["tags"].setdefault(key, "")
         video = next(
             (
                 stream
@@ -101,11 +104,51 @@ def embedded_youtube_id(tags):
     return youtube_link(tags.get("comment", ""))[0]
 
 
+def source_title_index(items):
+    index = defaultdict(list)
+    for video in items:
+        index[normalized(video["title"])].append(video)
+    return index
+
+
+def local_source_id(path, metadata, titles):
+    tags = metadata["tags"]
+    if source := embedded_youtube_id(tags):
+        return source
+    artist = normalized(tags.get("artist"))
+    duration = metadata["duration"]
+    if not artist or duration <= 0:
+        return None
+    matches = {
+        video["id"]
+        for title in (path.stem, tags.get("title"))
+        for video in titles.get(normalized(title), ())
+        if normalized(video["channel"]) == artist and abs(video["duration"] - duration) <= 4
+    }
+    return next(iter(matches)) if len(matches) == 1 else None
+
+
 def local_youtube_file(video_id):
+    titles = None
+    matched = None
     for path, _, _ in local_catalogue():
-        if embedded_youtube_id(video_metadata(path)["tags"]) == video_id:
+        metadata = video_metadata(path)
+        tags = metadata["tags"]
+        source = embedded_youtube_id(tags)
+        if source == video_id:
             return path
-    return None
+        if source or not tags.get("artist") or not metadata["duration"]:
+            continue
+        if titles is None:
+            target = db("select duration from videos where id=?", (video_id,))
+            candidates = db(
+                "select id,title,duration,channel from videos where duration between ?-8 and ?+8",
+                (target[0]["duration"], target[0]["duration"]),
+            ) if target else ()
+            titles = source_title_index(candidates)
+        if matched is None and local_source_id(path, metadata, titles) == video_id:
+            matched = path
+    return matched
 
 
 def natural_key(value):

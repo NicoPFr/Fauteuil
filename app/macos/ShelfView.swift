@@ -13,6 +13,7 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     let title: String
     let items: [Item]
     let cardWidth: CGFloat
+    var browse: (() -> Void)? = nil
     @ViewBuilder let card: (Item) -> Card
     @State private var offset: CGFloat = 0
     @Namespace private var railSpace
@@ -30,6 +31,13 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                     HStack {
                         sectionHeading(title)
                         Spacer()
+                        if let browse {
+                            Button("Tout afficher", action: browse)
+                                .buttonStyle(.plain)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(CinemaPalette.copper)
+                                .padding(.trailing, 3)
+                        }
                         if overflow > 2 {
                             arrow("chevron.left", "Précédents", disabled: offset < 2) { page(-1, with: scroll) }
                             arrow("chevron.right", "Suivants", disabled: offset >= overflow - 2) { page(1, with: scroll) }
@@ -153,5 +161,50 @@ struct CoverButton: View {
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .help(title)
+    }
+}
+
+struct ResumeShelfTile: View {
+    let video: Video
+    let api: CatalogueAPI
+    let play: () -> Void
+    let open: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Button(action: play) {
+                VStack(alignment: .leading, spacing: 7) {
+                    Cover(api: api, path: video.thumbnail)
+                        .aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(hovering ? CinemaPalette.background : CinemaPalette.light)
+                                .frame(width: 35, height: 35)
+                                .background(hovering ? CinemaPalette.light : .black.opacity(0.77), in: Circle())
+                        }
+                        .overlay(alignment: .bottom) {
+                            if let progress = video.progress { PlaybackMeter(progress: progress) }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 9))
+                        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(hovering ? CinemaPalette.copper : CinemaPalette.line) }
+                    Text(video.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    if let remaining = video.remainingLabel {
+                        Text(remaining).font(.caption).foregroundStyle(CinemaPalette.quiet)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel("Reprendre \(video.title)")
+            Button(action: open) {
+                Image(systemName: "info.circle").font(.system(size: 14, weight: .semibold))
+                    .frame(width: 29, height: 29)
+                    .background(.black.opacity(0.75), in: Circle())
+                    .contentShape(Circle())
+            }.buttonStyle(.plain).accessibilityLabel("Fiche de \(video.title)").help("Voir la fiche")
+                .padding(6)
+        }.onHover { hovering = $0 }
     }
 }

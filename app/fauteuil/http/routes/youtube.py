@@ -1,9 +1,11 @@
 """Video discovery, descriptions and YouTube playlist HTTP endpoints."""
 
+import re
 from urllib.parse import parse_qs
 
 from fauteuil.catalogue.details import title_details
 from fauteuil.catalogue.metadata import recent_searches
+from fauteuil.downloads.client import DownloadServiceUnavailable
 from fauteuil.storage.database import active_profile, connect, db
 from fauteuil.youtube.playlists import (
     load_playlist,
@@ -18,6 +20,7 @@ from fauteuil.youtube.series import (
     refresh_series,
     unfollow_series,
 )
+from fauteuil.youtube.series_discovery import discover_series
 
 
 class YoutubeRoutes:
@@ -25,7 +28,19 @@ class YoutubeRoutes:
         return self.send_json({"items": followed_series(active_profile())})
 
     def check_series(self, data):
-        return self.send_json({"items": refresh_series(active_profile())})
+        profile = active_profile()
+        force = data.get("force") is True
+        target = data.get("series")
+        if target is not None:
+            if not isinstance(target, str) or not re.fullmatch(r"youtube:[a-f0-9]{20}", target):
+                return self.send_json({"error": "Série YouTube invalide."})
+            discover_series(profile, force=force, target=target)
+            items = followed_series(profile)
+        else:
+            items = refresh_series(profile, force=force)
+            if data.get("detected") is True:
+                discover_series(profile, force=force)
+        return self.send_json({"items": items, "profile": profile})
 
     def follow_youtube_series(self, data):
         return self.send_json(
@@ -58,6 +73,12 @@ class YoutubeRoutes:
             )
         )
 
+    def playback_details(self, video_id):
+        try:
+            return self.server.downloads.prepared_details(video_id)
+        except DownloadServiceUnavailable:
+            return None
+
     def details(self, url):
         params = parse_qs(url.query)
         return self.send_json(
@@ -65,6 +86,7 @@ class YoutubeRoutes:
                 active_profile(),
                 params.get("id", [""])[0],
                 preview=params.get("preview") == ["1"],
+                prepared=self.playback_details if self.native_request() else None,
             )
         )
 
@@ -73,7 +95,8 @@ class YoutubeRoutes:
 
     def search(self, url):
         query = parse_qs(url.query).get("q", [""])[0]
-        return self.send_json(search_titles(active_profile(), query))
+        prepared = self.playback_details if self.native_request() else None
+        return self.send_json(search_titles(active_profile(), query, prepared=prepared))
 
     def update_playlist(self, route, d):
         profile = active_profile()

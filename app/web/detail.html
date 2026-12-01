@@ -1,5 +1,43 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fiche vidéo</title><link rel="stylesheet" href="/styles/detail.css">
-</head><body><header class="top" onclick="home()">FAUTEUIL</header><main><div class="cover-frame"><img class="cover" id="cover" alt=""></div><h1 id="title">Chargement…</h1><div id="meta" class="muted"></div><div class="buttons"><button id="watch" onclick="launch()" disabled>▶ Lire</button><button id="youtubeBtn" class="secondary" type="button" hidden>Ouvrir sur YouTube</button><button id="keepBtn" class="secondary" type="button" onclick="keepOffline()" hidden>Garder hors ligne</button><button id="removeDownloadBtn" class="secondary" type="button" onclick="document.querySelector('#removeDialog').showModal()" hidden>Retirer le téléchargement</button><button id="saveBtn" class="secondary" type="button">＋ Ma liste</button><button class="secondary" onclick="home()">Retour au catalogue</button></div><p id="status" class="muted" role="status"></p><progress id="downloadProgress" aria-label="Progression du téléchargement" max="100" hidden></progress><h3>Synopsis</h3><div id="desc" class="muted"></div></main>
+<link rel="stylesheet" href="/styles/controls.css">
+<link rel="stylesheet" href="/styles/appearance.css">
+<link rel="stylesheet" href="/styles/vitrine.css">
+<link rel="stylesheet" href="/styles/cinema.css">
+<script src="/scripts/appearance.js"></script>
+<script src="/scripts/appearance-icon.js" defer></script>
+<script src="/scripts/seasonal-tableaux.js" defer></script>
+<script src="/scripts/seasonal-scene.js" defer></script>
+</head>
+<body class="detail-page">
+<header class="top detail-nav season-host">
+  <div class="season-scene season-header" aria-hidden="true"><canvas></canvas><canvas></canvas></div>
+  <button class="logo" type="button" onclick="home()"><img src="/brand.png" width="34" height="34" alt=""> Fauteuil</button>
+  <button class="secondary-action" type="button" onclick="home()"><span aria-hidden="true">←</span> Retour au catalogue</button>
+</header>
+<main>
+  <section class="detail-hero" aria-labelledby="title">
+    <div class="cover-frame"><img class="cover" id="cover" alt=""></div>
+    <div class="detail-copy">
+      <h1 id="title">Chargement…</h1>
+      <div id="meta" class="muted"></div>
+      <div id="detailTopics" class="topics" aria-label="Catégories" hidden></div>
+      <div class="buttons detail-actions">
+        <button id="watch" onclick="launch()" disabled>▶ Lire</button>
+        <button id="restartDetail" class="secondary" type="button" onclick="launch(0)" hidden>Recommencer</button>
+        <button id="keepBtn" class="secondary" type="button" onclick="keepOffline()" hidden>Garder hors ligne</button>
+        <button id="removeDownloadBtn" class="secondary" type="button" onclick="document.querySelector('#removeDialog').showModal()" hidden>Retirer le téléchargement</button>
+        <button id="saveBtn" class="secondary" type="button">＋ Ma liste</button>
+      </div>
+      <p id="status" class="muted" role="status"></p>
+      <progress id="downloadProgress" aria-label="Progression du téléchargement" max="100" hidden></progress>
+    </div>
+  </section>
+  <section class="detail-synopsis" aria-label="Synopsis">
+    <h2>Synopsis</h2>
+    <div id="desc" class="muted"></div>
+    <div id="detailTags" class="topics tags" aria-label="Tags" hidden></div>
+  </section>
+</main>
 <dialog id="removeDialog" aria-labelledby="removeTitle">
   <h2 id="removeTitle">Retirer le téléchargement</h2>
   <p>La copie hors ligne sera placée dans la Corbeille du Mac. La vidéo restera dans ton catalogue.</p>

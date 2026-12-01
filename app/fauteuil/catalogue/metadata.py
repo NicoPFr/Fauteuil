@@ -1,6 +1,8 @@
 """Catalogue metadata and per-profile search history."""
 
+from datetime import datetime
 import json
+import re
 import time
 
 from fauteuil.catalogue.taxonomy import genre_label, normalize_tags
@@ -12,14 +14,28 @@ def add(items):
         store_videos(connection, items)
 
 
+def publication_date(item):
+    raw = item.get("published_at") or ""
+    if isinstance(raw, str):
+        try:
+            if re.fullmatch(r"\d{8}", raw):
+                return datetime.strptime(raw, "%Y%m%d").date().isoformat()
+            return datetime.fromisoformat(raw[:10]).date().isoformat()
+        except ValueError:
+            return ""
+    return ""
+
+
 def store_videos(connection, items):
     """Write metadata in the caller's transaction when updating a series."""
     connection.executemany(
-        """insert into videos(id,title,thumb,duration,channel,genre,tags) values(?,?,?,?,?,?,?)
+        """insert into videos(id,title,thumb,duration,channel,genre,tags,channel_id,published_at) values(?,?,?,?,?,?,?,?,?)
       on conflict(id) do update set title=excluded.title, thumb=excluded.thumb,
       duration=excluded.duration, channel=excluded.channel,
       genre=coalesce(nullif(excluded.genre,''),videos.genre),
-      tags=coalesce(nullif(excluded.tags,'[]'),videos.tags)""",
+      tags=coalesce(nullif(excluded.tags,'[]'),videos.tags),
+      channel_id=coalesce(nullif(excluded.channel_id,''),videos.channel_id),
+      published_at=coalesce(nullif(excluded.published_at,''),videos.published_at)""",
         [
             (
                 item["id"],
@@ -29,6 +45,8 @@ def store_videos(connection, items):
                 item.get("channel", "YouTube"),
                 genre_label(item.get("genre")),
                 json.dumps(normalize_tags(item.get("tags")), ensure_ascii=False),
+                item.get("channel_id") or "",
+                publication_date(item),
             )
             for item in items
         ],

@@ -1,18 +1,76 @@
 <!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fauteuil</title><link rel="stylesheet" href="/styles/catalogue.css">
-</head><body><header class="top"><div class="logo" onclick="home()">FAUTEUIL</div><button class="nav active" data-view="all" onclick="home()">Accueil</button><button class="nav" data-view="library" onclick="setView('library')">Mes vidéos</button><button class="nav" data-view="playlists" onclick="setView('playlists')">Playlists</button><button class="nav" data-view="list" onclick="setView('list')">Ma liste</button><button class="nav" data-view="subscriptions" onclick="setView('subscriptions')">Abonnements</button><button class="nav" id="profileButton" onclick="openProfiles()">🍿 Principal</button><button class="nav" id="account" onclick="googleButtonAction()">Compte Google</button><input id="q" placeholder="Titre ou lien YouTube…" aria-label="Rechercher un titre ou un lien YouTube"><button class="search" onclick="search()">Rechercher</button></header><main><section class="hero" id="homeHero" aria-labelledby="featuredTitle">
+<link rel="stylesheet" href="/styles/controls.css">
+<link rel="stylesheet" href="/styles/appearance.css">
+<link rel="stylesheet" href="/styles/vitrine.css">
+<link rel="stylesheet" href="/styles/cinema.css">
+<script src="/scripts/appearance.js"></script>
+<script src="/scripts/appearance-icon.js" defer></script>
+<script src="/scripts/seasonal-tableaux.js" defer></script>
+<script src="/scripts/seasonal-scene.js" defer></script>
+<script src="/scripts/seasonal-audio.js" defer></script>
+</head>
+<body>
+<header class="top season-host">
+  <div class="season-scene season-header" aria-hidden="true"><canvas></canvas><canvas></canvas></div>
+  <button class="logo" type="button" onclick="home()"><img src="/brand.png" alt="" width="34" height="34"> Fauteuil</button>
+  <nav class="primary-nav" aria-label="Navigation principale">
+    <button class="nav active" data-view="all" onclick="home()">Accueil</button>
+    <button class="nav" data-view="subscriptions" onclick="setView('subscriptions')">Abonnements</button>
+    <button class="nav" data-view="library" onclick="setView('library')">Mes vidéos</button>
+    <button class="nav" data-view="series" onclick="setView('series')">Séries</button>
+    <button class="nav" data-view="playlists" onclick="setView('playlists')">Playlists</button>
+    <button class="nav" data-view="list" onclick="setView('list')">Ma liste</button>
+  </nav>
+  <div class="account-actions">
+    <button class="nav" id="profileButton" onclick="openProfiles()">🍿 Principal</button>
+    <details class="library-menu">
+      <summary class="nav" aria-label="Bibliothèque et outils" title="Bibliothèque et outils"><span aria-hidden="true">···</span></summary>
+      <div id="catalogueNavigation" class="library-menu-panel">
+        <button type="button" data-view="catalogue" onclick="setView('catalogue')">Catalogue</button>
+        <button type="button" data-view="films" onclick="setView('films')">Films</button>
+        <button type="button" data-view="offline" onclick="setView('offline')">Hors ligne</button>
+        <button type="button" data-view="history" onclick="setView('history')">Historique</button>
+        <button type="button" onclick="chooseLocalVideos()">Ajouter des vidéos</button>
+        <button type="button" onclick="openImports()">Fichiers ajoutés</button>
+        <button type="button" onclick="openStorage()">Stockage</button>
+        <button type="button" id="account" onclick="googleButtonAction()">Compte Google</button>
+      </div>
+    </details>
+  </div>
+  <form id="globalSearch" role="search">
+    <input id="q" type="search" placeholder="Titre ou lien YouTube…" aria-label="Rechercher un titre ou un lien YouTube">
+    <button class="search search-action" type="submit" aria-label="Rechercher">
+      <span class="control-icon search-icon" aria-hidden="true"></span><span class="search-label">Rechercher</span>
+    </button>
+  </form>
+</header>
+<div class="season-scene season-edge" aria-hidden="true"><canvas></canvas><canvas></canvas></div>
+<div class="season-scene season-edge season-edge-left" aria-hidden="true"><canvas></canvas><canvas></canvas></div>
+<main><section class="hero" id="homeHero" aria-labelledby="featuredTitle">
   <img id="featuredCover" alt="" hidden>
+  <div class="theme-vitrine season-scene" aria-hidden="true"><div class="vitrine-lights"></div><canvas></canvas><canvas></canvas></div>
   <div class="hero-content">
     <div id="featuredContext" class="hero-context"></div>
     <h1 id="featuredTitle">Fauteuil</h1>
     <p id="featuredMeta">Retrouve tes films, séries et vidéos hors ligne.</p>
-    <a id="featuredLink" class="search" href="#catalogue">Explorer la bibliothèque</a>
+    <div class="featured-progress" id="featuredProgress" hidden>
+      <progress max="100" value="0" aria-label="Progression de la lecture"></progress>
+      <span></span>
+    </div>
+    <div class="hero-actions">
+      <a id="featuredPlayLink" class="search" hidden><span class="play-symbol" aria-hidden="true">▶</span> <span>Lire</span></a>
+      <a id="featuredLink" class="secondary-action" href="#catalogue">Explorer la bibliothèque</a>
+    </div>
   </div>
-</section><div class="status" id="status">Chargement de votre catalogue…</div><div class="filters" id="catalogueNavigation"><button class="on" data-view="all" onclick="setView('all')">Tout</button><button data-view="catalogue" onclick="setView('catalogue')">Catalogue</button><button data-view="films" onclick="setView('films')">Films</button><button data-view="series" onclick="setView('series')">Séries</button><button data-view="list" onclick="setView('list')">Ma liste</button><button data-view="offline" onclick="setView('offline')">Hors ligne</button><button data-view="history" onclick="setView('history')">Historique</button><button type="button" onclick="chooseLocalVideos()">Ajouter des vidéos</button><button type="button" onclick="openImports()">Fichiers ajoutés</button><button type="button" onclick="openStorage()">Stockage</button></div><section class="rail" id="browseTopics"><h2>Explorer par thème</h2><div class="filters"><button onclick="category('cinéma français film')">Cinéma</button><button onclick="category('documentaire science nature')">Documentaires</button><button onclick="category('animation film')">Animation</button><button onclick="category('jeux vidéo gaming')">Jeux vidéo</button><button onclick="category('musique live concert')">Musique</button><button onclick="category('sport highlights')">Sport</button></div></section><section id="tripStatus" class="rail" hidden aria-labelledby="tripStatusTitle">
+</section>
+<div class="status" id="status" role="status"></div>
+<details class="browse-topics" id="browseTopics"><summary>Explorer par thème</summary><div class="filters"><button data-topic="Cinéma" onclick="category(this.dataset.topic)">Cinéma</button><button data-topic="Documentaires" onclick="category(this.dataset.topic)">Documentaires</button><button data-topic="Animation" onclick="category(this.dataset.topic)">Animation</button><button data-topic="Jeux vidéo" onclick="category(this.dataset.topic)">Jeux vidéo</button><button data-topic="Musique" onclick="category(this.dataset.topic)">Musique</button><button data-topic="Sport" onclick="category(this.dataset.topic)">Sport</button></div></details><section id="tripStatus" class="rail" hidden aria-labelledby="tripStatusTitle">
   <h2 id="tripStatusTitle">Téléchargements</h2>
   <ul id="tripJobs"></ul>
   <button id="cancelTrip" class="nav" type="button" hidden>Annuler les téléchargements</button>
 </section><form id="catalogueFilters" hidden aria-label="Filtrer le catalogue">
-  <label>Genre <select id="catalogueGenre"><option value="">Tous</option></select></label>
+  <label>Catégorie <select id="catalogueGenre"><option value="">Tous</option></select></label>
+  <label>Tag <select id="catalogueTag"><option value="">Tous</option></select></label>
   <label>Disponibilité <select id="catalogueAvailability">
     <option value="">Toutes</option><option value="offline">Disponible hors ligne</option>
     <option value="online">À télécharger</option>
@@ -21,6 +79,7 @@
     <option value="">Toutes</option><option value="short">Moins de 20 min</option>
     <option value="medium">20 à 59 min</option><option value="long">1 h ou plus</option>
   </select></label>
+  <button id="clearCatalogueFilters" class="nav" type="button" hidden>Effacer les filtres</button>
 </form>
 <section id="personalLibrary" hidden aria-labelledby="personalLibraryTitle">
   <h1 id="personalLibraryTitle">Mes vidéos</h1>
@@ -31,7 +90,26 @@
     <button type="button" onclick="setView('history')">Historique</button>
     <button type="button" onclick="chooseLocalVideos()">Ajouter des vidéos</button>
   </div>
-</section><div id="catalogue"></div></main>
+</section>
+<section id="followSeriesPanel" class="rail" aria-labelledby="followSeriesTitle" hidden>
+  <h2 id="followSeriesTitle">Séries suivies</h2>
+  <ul id="followSeriesList"></ul>
+  <details id="followSeriesSetup">
+    <summary>Suivre une série</summary>
+    <p class="status">Fauteuil cherche les épisodes numérotés de cette série sur la chaîne indiquée.</p>
+    <form id="followSeriesForm">
+      <label>Titre de la série <input name="title" required maxlength="100"></label>
+      <label>Chaîne YouTube <input name="channel" placeholder="Lien de la chaîne ou @identifiant" required></label>
+      <button class="search" type="submit">Suivre</button>
+    </form>
+  </details>
+  <p id="followSeriesStatus" class="status" role="status" hidden></p>
+</section>
+<div id="resumeNotice" class="resume-notice" hidden>
+  <span id="resumeMessage" role="status"></span><button id="undoResume" class="nav" type="button" hidden>Annuler</button>
+</div>
+<div id="catalogue"></div>
+</main>
 <dialog id="tripPicker" aria-labelledby="tripTitle">
   <h2 id="tripTitle">Télécharger des vidéos</h2>
   <p class="status">Choisis jusqu’à 20 vidéos de Ma liste à conserver hors ligne.</p>
@@ -41,7 +119,10 @@
     <button id="tripSubmit" class="search" type="submit">Télécharger la sélection</button>
     <button class="nav" type="button" onclick="document.querySelector('#tripPicker').close()">Fermer</button>
   </form>
-</dialog><div class="modal" id="profiles"><div class="panel"><h2>Profils</h2><div id="profileList" class="profileList"></div><input id="newProfile" placeholder="Nom du nouveau profil"><button class="search" onclick="createProfile()">Créer un profil</button><button class="nav" onclick="closeProfiles()">Fermer</button></div></div><div class="modal" id="settings" role="dialog" aria-modal="true" aria-labelledby="googleTitle">
+</dialog><div class="modal" id="profiles"><div class="panel"><h2>Profils</h2><div id="profileList" class="profileList"></div>
+  <button class="ambience-toggle" type="button" aria-pressed="false" hidden>Ambiance sonore</button>
+  <label class="profile-playback"><input type="checkbox" id="profileAutoplay" disabled>Enchaîner automatiquement les épisodes sur ce profil</label>
+  <p id="playbackPreferencesStatus" class="status" role="status" hidden></p><input id="newProfile" placeholder="Nom du nouveau profil"><button class="search" onclick="createProfile()">Créer un profil</button><button class="nav" onclick="closeProfiles()">Fermer</button></div></div><div class="modal" id="settings" role="dialog" aria-modal="true" aria-labelledby="googleTitle">
   <div class="panel">
     <h2 id="googleTitle">Compte Google</h2>
     <p id="googleSetupHelp">Connecte ton compte pour retrouver tes abonnements YouTube dans Fauteuil.</p>
@@ -85,10 +166,26 @@
   <button type="button" class="nav" id="stopAfterEpisode">Retour au catalogue</button></div>
   <label class="end-autoplay" id="autoplayLabel" hidden><input type="checkbox" id="autoplayNext">Enchaîner les épisodes automatiquement</label>
   <div id="endSuggestions" aria-label="À regarder ensuite"></div></div>
-</section><div class="player-tools">
-  <button class="close" type="button" onclick="closePlayer()" aria-label="Revenir à la fiche vidéo">×</button>
+</section>
+<div class="player-tools" role="group" aria-label="Commandes de lecture">
+  <button class="player-control" id="closePlayerButton" type="button" onclick="closePlayer()" aria-label="Revenir à la fiche vidéo" title="Revenir à la fiche vidéo">
+    <span aria-hidden="true">←</span> <span class="player-back-label">Fiche vidéo</span>
+  </button>
+  <strong id="playerHeading" class="player-heading" hidden></strong>
+  <div class="player-seek" role="group" aria-label="Position de lecture">
+    <button class="player-control" id="seekBack" type="button" aria-label="Reculer de 10 secondes">−10 s</button>
+    <button class="player-control" id="seekForward" type="button" aria-label="Avancer de 10 secondes">+10 s</button>
+    <button class="player-control" id="restartPlayer" type="button">Recommencer</button>
+  </div>
+  <select class="player-control" id="playbackSpeed" aria-label="Vitesse de lecture">
+    <option value="0.5">0,5×</option><option value="0.75">0,75×</option><option value="1" selected>1×</option>
+    <option value="1.25">1,25×</option><option value="1.5">1,5×</option><option value="2">2×</option>
+  </select>
+  <button class="player-control" id="nextInPlayback" type="button" hidden>Épisode suivant</button>
 </div></div><script src="/scripts/playlists.js"></script>
 <script src="/scripts/catalogue.js"></script>
+<script src="/scripts/resume.js"></script>
+<script src="/scripts/playback-settings.js"></script>
 <script src="/scripts/player.js"></script>
 <script src="/scripts/main.js"></script>
 </body></html>

@@ -16,6 +16,7 @@ mkdir -p "$season"
 ffmpeg -nostdin -loglevel error -f lavfi -i color=red:s=160x90:r=12 -t 45 -c:v libx264 \
   -pix_fmt yuv420p -movflags +faststart "$season/Épisode 1.mp4"
 cp "$season/Épisode 1.mp4" "$season/Épisode 2.mp4"
+cp "$season/Épisode 1.mp4" "$CINEMA_MOVIES_DIR/Un autre film.mp4"
 printf 'WEBVTT\n\n00:00:05.000 --> 00:00:20.000\nSous-titre de test.\n' > "$season/Épisode 1.fr.vtt"
 PYTHONPATH=app python3 - "$scratch/port" <<'PY' &
 import sys
@@ -39,6 +40,6 @@ for ((attempt = 0; attempt < 100; attempt++)); do
 done
 [[ -s "$scratch/port" ]]
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls}.swift \
+  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience}.swift \
   tests/macos/NativeSmoke.swift -o "$scratch/native-smoke"
 "$scratch/native-smoke" "http://127.0.0.1:$(cat "$scratch/port")" "$CINEMA_IMPORT_TOKEN"

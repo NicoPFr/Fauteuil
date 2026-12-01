@@ -5,3 +5,16 @@ button[hidden]{display:none}
 .cover-frame .cover{display:block;height:100%;opacity:0;transition:opacity .24s ease}
 .cover-frame .cover.ready{opacity:1}
 @media(prefers-reduced-motion:reduce){.cover-frame .cover{transition:none}}
+main { margin-block: clamp(8px, 3vh, 30px); padding: clamp(12px, 4vw, 24px); }
+h1 { overflow-wrap: anywhere; }
+.topics { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.topics[hidden] { display: none; }
+.topics a { color: #eee; background: #2b2b2b; border-radius: 20px; padding: 4px 10px; text-decoration: none; }
+.topics a { max-width: 100%; overflow-wrap: anywhere; }
+.topics.tags a { background: transparent; box-shadow: inset 0 0 0 1px #555; }
+.topics a:focus-visible { outline: 2px solid white; }
+@media (max-width: 420px) {
+  .cover-frame { height: min(36vh, 260px); }
+  .buttons { gap: 8px; }
+  .buttons button { padding: 9px 12px; }
+}

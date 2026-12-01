@@ -46,6 +46,7 @@ class GatewayHandler(
         "/api/search": YoutubeRoutes.search,
     }
     POST_ROUTES = {
+        "/api/play/warm": MediaRoutes.warm_playback,
         "/api/storage/clean-covers": LibraryRoutes.clean_covers,
         "/api/local/unlink": LibraryRoutes.unlink,
         "/api/local/import": LibraryRoutes.import_videos,

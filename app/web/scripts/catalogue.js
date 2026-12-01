@@ -9,22 +9,65 @@ const htmlEntities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'
 const esc = value => String(value || '').replace(/[&<>"']/g, character => htmlEntities[character]);
 
 function card(item) {
-  const { id, progress, thumbnail, title, collection, channel, season, duration, availabilityLabel } = item;
+  const { id, progress, thumbnail, title, collection, channel, season, duration, availabilityLabel, showTags } = item;
   const percent = progress?.duration ? Math.min(100, 100 * progress.current / progress.duration) : 0;
-  return `<a class="card" style="color:inherit;text-decoration:none" href="${esc(detailLink(id))}">
-    <img loading="lazy" alt="" src="${esc(thumbnail)}">
+  return `<a class="card" href="${esc(detailLink(id))}">
+    <div class="card-art">${thumbnail ? `<img loading="lazy" decoding="async" alt="" src="${esc(thumbnail)}">` : ''}
+      ${percent ? `<div class="bar" role="progressbar" aria-label="Progression de lecture" aria-valuenow="${Math.max(0, Math.floor(percent))}"><i style="width:${Math.max(0, percent)}%"></i></div>` : ''}
+    </div>
     <div class="info"><div class="title">${esc(title)}</div>
       <div class="meta">${esc(collection || channel || 'YouTube')}${season ? ' · ' + esc(season) : ''}
         ${duration ? ' · ' + Math.floor(duration / 60) + ' min' : ''}
         ${availabilityLabel ? '<br>' + esc(availabilityLabel) : ''}</div>
-      ${percent ? `<div class="bar"><i style="width:${percent}%"></i></div>` : ''}
+      ${showTags ? `<div class="card-tags">${itemTags(item).slice(0, 3).map(tag => `<span>${esc(tag)}</span>`).join('')}</div>` : ''}
     </div>
   </a>`;
 }
 
 function rail(name, items) {
-  return items.length ? `<section class="rail"><h2>${esc(name)}</h2><div class="row">${items.map(card).join('')}</div></section>` : '';
+  return items.length ? shelf(name, items.map(card).join('')) : '';
 }
+
+function shelf(name, cards) {
+  const label = esc(name);
+  return `<section class="rail media-shelf">
+    <div class="shelf-heading"><h2>${label}</h2><div class="shelf-controls" hidden>
+      <button type="button" data-shelf-step="-1" aria-label="Vidéos précédentes, ${label}">‹</button>
+      <button type="button" data-shelf-step="1" aria-label="Vidéos suivantes, ${label}">›</button>
+    </div></div>
+    <div class="row" data-shelf="${label}">${cards}</div>
+  </section>`;
+}
+
+function updateShelfControls(row) {
+  const controls = row.closest('.media-shelf').querySelector('.shelf-controls');
+  const last = row.scrollWidth - row.clientWidth;
+  controls.hidden = last <= 2;
+  controls.firstElementChild.disabled = row.scrollLeft <= 1;
+  controls.lastElementChild.disabled = row.scrollLeft >= last - 1;
+}
+
+const shelfObserver = new ResizeObserver(entries => entries.forEach(entry => updateShelfControls(entry.target)));
+catalogue.addEventListener('scroll', event => {
+  if (event.target.matches?.('[data-shelf]')) updateShelfControls(event.target);
+}, true);
+catalogue.addEventListener('click', event => {
+  const button = event.target.closest('[data-shelf-step]');
+  if (!button) return;
+  const row = button.closest('.media-shelf').querySelector('.row');
+  row.scrollBy({ left: Number(button.dataset.shelfStep) * row.clientWidth * .9,
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+});
+
+const libraryMenu = document.querySelector('.library-menu');
+document.addEventListener('click', event => {
+  if (!libraryMenu.contains(event.target) || event.target.closest('#catalogueNavigation button')) libraryMenu.open = false;
+});
+libraryMenu.addEventListener('keydown', event => {
+  if (event.key !== 'Escape') return;
+  libraryMenu.open = false;
+  libraryMenu.querySelector('summary').focus();
+});
 
 const viewLabels = {library:'Mes vidéos', playlists:'Playlists', subscriptions:'Abonnements YouTube', catalogue:'Catalogue', films:'Films', series:'Séries', list:'Ma liste', offline:'Hors ligne', history:'Historique'};
 const browsableViews = new Set(Object.keys(viewLabels));
@@ -33,7 +76,15 @@ const initialView = seriesLocation.get('vue');
 if (browsableViews.has(initialView)) mode = initialView;
 let selectedSeries = seriesLocation.get('serie');
 let selectedSeason = Number(seriesLocation.get('saison')) || 0;
+let selectedGenre = seriesLocation.get('genre') || '';
+let selectedTag = seriesLocation.get('tag') || '';
+const loadingLabel = 'Chargement du catalogue…';
+status.textContent = loadingLabel;
 const searchField = document.querySelector('#q');
+const header = document.querySelector('.top');
+new ResizeObserver(() => {
+  document.documentElement.style.setProperty('--header-height', header.offsetHeight + 'px');
+}).observe(header);
 window.focusCinemaSearch = () => {
   if (document.querySelector('dialog[open], .modal.open') || document.querySelector('#player.open')) return true;
   searchField.focus();
@@ -44,11 +95,14 @@ let searchTerm = '';
 let searchMessage = '';
 let searchItems = [];
 let searchRequest = null;
-searchField.addEventListener('keydown', event => {
-  if (event.key === 'Enter' && !event.isComposing) search();
+document.querySelector('#globalSearch').addEventListener('submit', event => {
+  event.preventDefault();
+  search();
 });
-let searchHistory = [];
 let catalogueLoad = 0;
+let followed = [];
+let seriesLoad = 0;
+let followedProfile = null;
 if (selectedSeries) mode = 'series';
 
 function detailLink(id) {
@@ -61,6 +115,10 @@ function rememberView() {
   const params = new URLSearchParams();
   if (browsableViews.has(mode)) params.set('vue', mode);
   if (mode === 'playlists' && selectedPlaylist) params.set('playlist', selectedPlaylist);
+  if (mode === 'catalogue' && selectedGenre) params.set('genre', selectedGenre);
+  if (mode === 'catalogue' && selectedTag) params.set('tag', selectedTag);
+  if (mode === 'catalogue' && catalogueAvailability.value) params.set('disponibilite', catalogueAvailability.value);
+  if (mode === 'catalogue' && catalogueDuration.value) params.set('duree', catalogueDuration.value);
   if (mode === 'series' && selectedSeries) {
     params.set('serie', selectedSeries);
     if (selectedSeason) params.set('saison', selectedSeason);
@@ -84,9 +142,14 @@ catalogue.addEventListener('click', event => {
 });
 catalogue.addEventListener('change', event => {
   if (event.target.id === 'seasonSelect') selectSeries(selectedSeries, Number(event.target.value));
+  if (event.target.id === 'subscriptionChannel') {
+    subscriptionChannel = event.target.value;
+    render(allItems);
+    document.querySelector('#subscriptionChannel')?.focus({ preventScroll: true });
+  }
 });
 
-function seriesRail(groups) {
+function seriesRail(groups, label = 'Séries') {
   if (!groups.size) return '';
   const cards = [...groups].map(([id, episodes]) => {
     const seasons = new Set(episodes.map(episode => episode.season_number));
@@ -97,7 +160,7 @@ function seriesRail(groups) {
       <div class="meta">${seasons.size} saison${seasons.size > 1 ? 's' : ''} · ${episodes.length} épisode${episodes.length > 1 ? 's' : ''}</div></div>
     </button>`;
   }).join('');
-  return `<section class="rail"><h2>Séries</h2><div class="row">${cards}</div></section>`;
+  return shelf(label, cards);
 }
 
 function seriesPage(episodes) {
@@ -112,19 +175,6 @@ function seriesPage(episodes) {
     <select id="seasonSelect" aria-label="Choisir une saison">${options}</select></div>
     <div class="episode-grid">${episodes.filter(episode => episode.season_number === season).map(card).join('')}</div>
   </section>`;
-}
-
-function discoveryRails(items) {
-  const available = new Map(items.filter(item => !item.local).map(item => [item.id, item]));
-  const shown = new Set([...subscriptions, ...trending].map(item => item.id));
-  let html = '';
-  for (const { term, ids } of searchHistory) {
-    const recommendations = ids.map(id => available.get(id))
-      .filter(item => item && !shown.has(item.id)).slice(0, 12);
-    for (const item of recommendations) shown.add(item.id);
-    html += rail('Suite à ta recherche « ' + term + ' »', recommendations);
-  }
-  return html + rail('À découvrir', [...available.values()].filter(item => !shown.has(item.id)));
 }
 
 async function openImports() {
@@ -421,15 +471,19 @@ function renderSearch(items, groups) {
   const series = new Map([...groups].filter(([, episodes]) => matchesSearch(searchTerm, episodes[0].collection)));
   const localResults = local.filter(item =>
     !series.has(item.series_id) && (linkedId ? item.source_id === linkedId && item.duration > 180 && !/#shorts|\bshorts\b/i.test(item.title)
-      : matchesSearch(searchTerm, item.title, item.collection, item.channel))
+      : matchesSearch(searchTerm, item.title, item.collection, item.channel, ...itemTags(item), ...itemTopics(item)))
   );
   const localIds = new Set(local.map(item => item.source_id).filter(Boolean));
-  const online = searchItems.filter(item => !item.local && !localIds.has(item.id));
+  const cached = items.filter(item => !item.local && item.duration > 180 && !/#shorts|\bshorts\b/i.test(item.title)
+    && (linkedId ? item.id === linkedId
+      : matchesSearch(searchTerm, item.title, item.channel, ...itemTags(item), ...itemTopics(item))));
+  const remote = unifiedCatalogue([...searchItems.filter(item => !item.local), ...cached]);
+  const online = remote.filter(item => !localIds.has(item.id));
   for (const item of searchItems) {
     if (item.local && !localResults.some(row => row.id === item.id)) localResults.push(item);
   }
   // A remote title can identify a local copy even if its filename differs.
-  const matchingCopies = new Set(searchItems.filter(item => localIds.has(item.id)).map(item => item.id));
+  const matchingCopies = new Set(remote.filter(item => localIds.has(item.id)).map(item => item.id));
   const existing = new Set(localResults.map(item => item.id));
   for (const item of local) {
     if (matchingCopies.has(item.source_id) && !existing.has(item.id) && !series.has(item.series_id)) {
@@ -495,11 +549,13 @@ function recentlyAdded(items) {
 const homeHero = document.querySelector('#homeHero');
 const featuredCover = document.querySelector('#featuredCover');
 const featuredLink = document.querySelector('#featuredLink');
+const featuredPlayLink = document.querySelector('#featuredPlayLink');
+const featuredProgress = document.querySelector('#featuredProgress');
 featuredCover.addEventListener('load', () => { featuredCover.hidden = false; });
 featuredCover.addEventListener('error', () => { featuredCover.hidden = true; });
 
 function chooseFeatured(items) {
-  const resume = [...items].filter(item => item.progress?.current > 5)
+  const resume = [...items].filter(item => !item.resume_hidden && item.progress?.current > 5)
     .sort((a, b) => b.progress.updated - a.progress.updated);
   if (resume.length) return { item: resume[0], context: 'Reprendre la lecture' };
   const recent = recentlyAdded(items);
@@ -523,8 +579,22 @@ function renderFeatured(items) {
   document.querySelector('#featuredMeta').textContent = item
     ? [item.genre || '', duration, available].filter(Boolean).join(' · ')
     : 'Retrouve tes films, séries et vidéos hors ligne.';
+  const current = Number(item?.progress?.current) || 0;
+  const total = Number(item?.progress?.duration || item?.duration) || 0;
+  featuredProgress.hidden = current <= 5 || current >= total;
+  if (!featuredProgress.hidden) {
+    featuredProgress.querySelector('progress').value = current / total * 100;
+    featuredProgress.lastElementChild.textContent = Math.ceil((total - current) / 60) + ' min restantes';
+  }
   featuredLink.href = item ? detailLink(item.id) : '#catalogue';
   featuredLink.textContent = item ? 'Voir la fiche' : 'Explorer la bibliothèque';
+  featuredPlayLink.hidden = !item;
+  if (item) {
+    const destination = new URL(featuredLink.href);
+    destination.searchParams.set('autoplay', '1');
+    featuredPlayLink.href = destination.pathname + destination.search;
+    featuredPlayLink.lastElementChild.textContent = item.progress?.current > 5 ? 'Reprendre' : 'Lire';
+  }
   const cover = item?.thumbnail || '';
   if ((featuredCover.getAttribute('src') || '') !== cover) {
     featuredCover.hidden = true;
@@ -535,8 +605,60 @@ function renderFeatured(items) {
 
 const catalogueFilters = document.querySelector('#catalogueFilters');
 const catalogueGenre = document.querySelector('#catalogueGenre');
-catalogueFilters.addEventListener('change', () => render(allItems));
+const catalogueTag = document.querySelector('#catalogueTag');
+const catalogueAvailability = document.querySelector('#catalogueAvailability');
+const catalogueDuration = document.querySelector('#catalogueDuration');
+const clearCatalogueFilters = document.querySelector('#clearCatalogueFilters');
+catalogueAvailability.value = seriesLocation.get('disponibilite') || '';
+catalogueDuration.value = seriesLocation.get('duree') || '';
+
+function applyCatalogueFilters() {
+  selectedGenre = catalogueGenre.value;
+  selectedTag = catalogueTag.value ? catalogueTag.selectedOptions[0].textContent : '';
+  rememberView();
+  render(allItems);
+}
+
+catalogueFilters.addEventListener('change', applyCatalogueFilters);
+clearCatalogueFilters.addEventListener('click', () => {
+  catalogueFilters.reset();
+  catalogueGenre.value = catalogueTag.value = '';
+  applyCatalogueFilters();
+  catalogueGenre.focus();
+});
 catalogueFilters.addEventListener('submit', event => event.preventDefault());
+
+function itemTopics(item) {
+  return item.topics?.length ? item.topics : item.genre ? [item.genre] : [];
+}
+
+function filtersFor(item) {
+  const topics = itemTopics(item);
+  return topics.length ? topics : ['Sans catégorie'];
+}
+
+function tagKey(value) {
+  return searchWords(value).join(' ');
+}
+
+function itemTags(item) {
+  return item.tag_labels || item.tags || [];
+}
+
+function updateFilterOptions(select, values, selected, key = value => value) {
+  const options = new Map();
+  for (const label of [...values, selected]) {
+    const id = key(label);
+    if (id && !options.has(id)) options.set(id, label);
+  }
+  const entries = [...options].sort((a, b) => a[1].localeCompare(b[1], 'fr'));
+  const signature = JSON.stringify(entries);
+  if (signature !== select.dataset.options) {
+    select.replaceChildren(new Option('Tous', ''), ...entries.map(([id, label]) => new Option(label, id)));
+    select.dataset.options = signature;
+  }
+  select.value = key(selected);
+}
 
 function unifiedCatalogue(items) {
   const unique = new Map();
@@ -547,15 +669,22 @@ function unifiedCatalogue(items) {
     else {
       const prefer = item.local && !existing.local || item.kept && !existing.local && !existing.kept;
       const selected = prefer ? item : existing;
-      unique.set(key, { ...selected, genre: selected.genre || (prefer ? existing.genre : item.genre) });
+      const other = prefer ? existing : item;
+      unique.set(key, {
+        ...selected, genre: selected.genre || other.genre,
+        tags: [...new Set([...(selected.tags || []), ...(other.tags || [])])],
+        tag_labels: [...new Set([...itemTags(selected), ...itemTags(other)])],
+        topics: [...new Set([...itemTopics(selected), ...itemTopics(other)])]
+      });
     }
   }
   return [...unique.values()];
 }
 
-function catalogueMatches(item, { genre, availability, duration }) {
+function catalogueMatches(item, { genre, tag, availability, duration }) {
   const offline = item.local || item.downloaded;
-  if (genre && item.genre !== genre) return false;
+  if (genre && !filtersFor(item).includes(genre)) return false;
+  if (tag && !itemTags(item).some(label => tagKey(label) === tag)) return false;
   if (availability === 'offline' && !offline || availability === 'online' && offline) return false;
   if (!duration) return true;
   if (!item.duration) return false;
@@ -565,24 +694,26 @@ function catalogueMatches(item, { genre, availability, duration }) {
 }
 
 function renderFilteredCatalogue(items) {
-  const unified = unifiedCatalogue(items);
-  const genres = [...new Set(unified.map(item => item.genre).filter(Boolean))]
-    .sort((a, b) => a.localeCompare(b, 'fr'));
-  const current = catalogueGenre.value;
-  if (genres.join('\n') !== catalogueGenre.dataset.genres) {
-    catalogueGenre.replaceChildren(new Option('Tous', ''), ...genres.map(genre => new Option(genre, genre)));
-    catalogueGenre.value = genres.includes(current) ? current : '';
-    catalogueGenre.dataset.genres = genres.join('\n');
-  }
+  const seriesVideos = followed.flatMap(series => series.video ? [series.video] : []);
+  const unified = unifiedCatalogue([...items, ...subscriptions, ...trending, ...searchItems, ...seriesVideos]);
+  updateFilterOptions(catalogueGenre, unified.flatMap(filtersFor), selectedGenre);
+  updateFilterOptions(catalogueTag, unified.flatMap(itemTags), selectedTag, tagKey);
   const filters = {
-    genre: catalogueGenre.value, availability: document.querySelector('#catalogueAvailability').value,
-    duration: document.querySelector('#catalogueDuration').value
+    genre: catalogueGenre.value, tag: catalogueTag.value,
+    availability: catalogueAvailability.value, duration: catalogueDuration.value
   };
-  const results = unified.filter(item => catalogueMatches(item, filters));
-  if (!results.length) return '<p>Aucun titre ne correspond à ces filtres.</p>';
+  clearCatalogueFilters.hidden = !Object.values(filters).some(Boolean);
+  const results = unified.filter(item => catalogueMatches(item, filters))
+    .sort((a, b) => titleOrder.compare(a.title, b.title));
+  if (!results.length) {
+    const explore = selectedTag || selectedGenre && selectedGenre !== 'Sans catégorie'
+      ? '<button class="nav" type="button" onclick="searchInSelectedGenre()">Chercher sur YouTube</button>' : '';
+    return '<p role="status">Aucun titre ne correspond à ces filtres.</p>' + explore;
+  }
   return `<p class="status" role="status">${results.length} titre${results.length > 1 ? 's' : ''}</p>
     <div class="episode-grid">${results.map(item => card({
-      ...item, availabilityLabel: item.local || item.downloaded ? 'Disponible hors ligne' : 'À télécharger'
+      ...item, showTags: true,
+      availabilityLabel: item.local || item.downloaded ? 'Disponible hors ligne' : 'À télécharger'
     })).join('')}</div>`;
 }
 
@@ -598,7 +729,7 @@ function renderPersonalLibrary(items) {
   const candidates = unifiedCatalogue(items.filter(item => item.local || item.downloaded));
   if (!candidates.length) return '<p role="status">Aucune vidéo disponible sur ce Mac.</p>';
   const results = candidates.filter(item =>
-    !term || matchesSearch(term, item.title, item.collection, item.channel)
+    !term || matchesSearch(term, item.title, item.collection, item.channel, ...itemTags(item), ...itemTopics(item))
   ).sort((a, b) => titleOrder.compare(a.collection || a.title, b.collection || b.title) ||
     titleOrder.compare(a.season || '', b.season || '') || titleOrder.compare(a.title, b.title));
   if (!results.length) return '<p role="status">Aucune de tes vidéos ne correspond à cette recherche.</p>';
@@ -630,16 +761,141 @@ function renderHistory(items) {
     : '<p>Les vidéos commencées ou terminées apparaîtront ici.</p>';
 }
 
+const followPanel = document.querySelector('#followSeriesPanel');
+const followList = document.querySelector('#followSeriesList');
+const followStatus = document.querySelector('#followSeriesStatus');
+const followForm = document.querySelector('#followSeriesForm');
+
+function showFollowStatus(message = '') {
+  followStatus.textContent = message;
+  followStatus.hidden = !message;
+}
+
+function renderFollowList() {
+  if (!followed.length) {
+    followList.innerHTML = '<li class="status">Aucune série suivie.</li>';
+    return;
+  }
+  followList.innerHTML = followed.map(series => {
+    const state = series.check_failed ? 'Vérification indisponible'
+      : series.checked ? 'Aucun épisode numéroté trouvé' : 'Vérification en cours';
+    const episodes = '/#' + new URLSearchParams({ vue: 'catalogue', tag: series.title });
+    const latest = series.video
+      ? `<a href="${esc(detailLink(series.video.id))}">Dernier épisode · ${series.episode}</a>`
+      : state;
+    return `<li><div><strong>${esc(series.title)}</strong>
+      <div class="follow-series-links">${latest}${series.video ? `<a href="${esc(episodes)}" data-series-tag="${esc(series.title)}">Épisodes du catalogue</a>` : ''}</div>
+      ${series.video && series.check_failed ? '<div class="meta">Vérification indisponible</div>' : ''}</div>
+      <button class="nav" type="button" data-unfollow="${series.id}" aria-label="Ne plus suivre ${esc(series.title)}">Ne plus suivre</button></li>`;
+  }).join('');
+}
+
+function followedRail(items) {
+  const latest = followed.filter(series => series.video).map(series => {
+    const cached = items.find(item => item.id === series.video.id || item.source_id === series.video.id);
+    return { ...series.video, ...cached, availabilityLabel: 'Épisode ' + series.episode };
+  });
+  return rail('Derniers épisodes des séries suivies', latest);
+}
+
+async function loadFollowedSeries() {
+  const request = ++seriesLoad;
+  try {
+    const cached = await playlistApi('/api/series/following');
+    if (request !== seriesLoad) return;
+    followed = cached.items;
+    renderFollowList();
+    if (['all', 'series', 'catalogue'].includes(mode)) render(allItems);
+    if (!followed.length) return;
+    const updated = await playlistApi('/api/series/check', {});
+    if (request !== seriesLoad) return;
+    followed = updated.items;
+    renderFollowList();
+    if (['all', 'series', 'catalogue'].includes(mode)) render(allItems);
+  } catch (error) {
+    if (request === seriesLoad && !followPanel.hidden) showFollowStatus(error.message);
+  }
+}
+
+followForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = followForm.querySelector('button[type=submit]');
+  button.disabled = true;
+  showFollowStatus();
+  try {
+    await playlistApi('/api/series/follow', Object.fromEntries(new FormData(followForm)));
+    followForm.reset();
+    await loadFollowedSeries();
+  } catch (error) {
+    showFollowStatus(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+followList.addEventListener('click', async event => {
+  const episodes = event.target.closest('[data-series-tag]');
+  if (episodes && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    catalogueAvailability.value = catalogueDuration.value = '';
+    setView('catalogue', '', episodes.dataset.seriesTag);
+    catalogueFilters.scrollIntoView({ block: 'start' });
+    return;
+  }
+  const button = event.target.closest('[data-unfollow]');
+  if (!button) return;
+  button.disabled = true;
+  showFollowStatus();
+  try {
+    await playlistApi('/api/series/unfollow', { id: Number(button.dataset.unfollow) });
+    await loadFollowedSeries();
+  } catch (error) {
+    showFollowStatus(error.message);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+function renderSubscriptions(home = false) {
+  const connection = subscriptionConnected === false
+    ? '<button class="search" type="button" onclick="googleButtonAction()">Connecter Google</button>' : '';
+  const message = subscriptionsMessage
+    ? `<p class="status" role="status">${esc(subscriptionsMessage)}</p>` : '';
+  if (home) {
+    return shelf('Mes abonnements', subscriptions.slice(0, 12).map(card).join(''));
+  }
+
+  const options = [...subscriptionChannels].sort((a, b) => titleOrder.compare(a.title, b.title));
+  const channelFilter = options.length ? `<label>Chaîne
+    <select id="subscriptionChannel"><option value="">Toutes les chaînes (${options.length})</option>
+    ${options.map(channel => `<option value="${esc(channel.id)}" ${channel.id === subscriptionChannel ? 'selected' : ''}>
+      ${esc(channel.title)}</option>`).join('')}</select></label>` : '';
+  const items = subscriptions.filter(item => !subscriptionChannel || item.channel_id === subscriptionChannel);
+  return `<section class="rail" aria-labelledby="subscriptionPageTitle">
+    <div class="subscription-toolbar"><h2 id="subscriptionPageTitle">Mes abonnements YouTube</h2>
+      ${channelFilter}${connection}
+      <button class="nav" type="button" onclick="loadSubscriptions({ force: true })" ${subscriptionChecking ? 'disabled' : ''}>Actualiser</button>
+    </div>
+    ${message}
+    ${items.length ? `<div class="episode-grid">${items.map(card).join('')}</div>` :
+      subscriptionChannel ? '<p>Aucune vidéo récente chargée pour cette chaîne.</p>' : ''}
+  </section>`;
+}
+
 function render(items) {
   renderFeatured(items);
   const personal = mode === 'library';
   personalLibrary.hidden = !personal;
-  document.querySelector('#catalogueNavigation').hidden = personal || mode === 'playlists';
-  document.querySelector('#browseTopics').hidden = personal || mode === 'playlists';
+  followPanel.hidden = mode !== 'series' || Boolean(selectedSeries);
+  document.querySelector('#browseTopics').hidden = mode !== 'all' && mode !== 'catalogue';
   status.hidden = personal || mode === 'playlists';
   document.querySelectorAll('button[data-view]').forEach(button => {
     const selected = button.dataset.view === mode;
     button.classList.toggle(button.classList.contains('nav') ? 'active' : 'on', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  document.querySelectorAll('button[data-topic]').forEach(button => {
+    const selected = mode === 'catalogue' && selectedGenre === button.dataset.topic;
+    button.classList.toggle('on', selected);
     button.setAttribute('aria-pressed', String(selected));
   });
   catalogueFilters.hidden = mode !== 'catalogue';
@@ -652,11 +908,12 @@ function render(items) {
   }
   let html = '';
   if (mode === 'playlists') {
-    html = renderPlaylists();
+    html = renderPlaylists() + (!selectedPlaylist
+      ? '<p><button class="nav" type="button" onclick="setView(\'series\')">Gérer mes séries suivies</button></p>' : '');
   } else if (mode === 'library') {
     html = renderPersonalLibrary(items);
   } else if (mode === 'series') {
-    html = groups.has(selectedSeries) ? seriesPage(groups.get(selectedSeries)) : seriesRail(groups);
+    html = groups.has(selectedSeries) ? seriesPage(groups.get(selectedSeries)) : seriesRail(groups, 'Séries sur ce Mac');
   } else if (mode === 'films') {
     html = rail('Films', films);
   } else if (mode === 'search') {
@@ -670,30 +927,33 @@ function render(items) {
   } else if (mode === 'history') {
     html = renderHistory(items);
   } else if (mode === 'subscriptions') {
-    html = subscriptions.length
-      ? '<div class="episode-grid">' + subscriptions.map(card).join('') + '</div>'
-      : '<p role="status">' + esc(subscriptionsMessage) + '</p>';
+    html = renderSubscriptions();
   } else if (mode === 'list') {
     const saved = items.filter(item => item.watchlisted);
     html = (tripCandidates().length
       ? '<button class="search" type="button" onclick="openTripPicker()">Télécharger des vidéos</button>'
       : '') + rail('Ma liste', saved);
   } else {
-    const resume = items.filter(item => item.progress?.current > 5);
-    resume.sort((a,b) => b.progress.updated - a.progress.updated);
-    html = rail('Reprendre la lecture', resume) +
-      rail('Nouveautés de tes abonnements', subscriptions) +
+    html = renderResumeShelf(items) +
+      (subscriptions.length ? renderSubscriptions(true) : '') +
+      followedRail(items) +
       rail('À regarder ensuite', nextSuggestions(items, groups)) +
       rail('Ajouts récents', recentlyAdded(items)) +
-      discoveryRails(items) +
       rail('Tendances en France', trending) +
       rail('Films', films) + seriesRail(groups) +
       rail('Ma liste', items.filter(item => item.watchlisted));
   }
-  catalogue.innerHTML = html || (mode === 'search' ? '' : '<p>Aucune vidéo dans cette rubrique.</p>');
+  const offsets = new Map([...catalogue.querySelectorAll('[data-shelf]')].map(row => [row.dataset.shelf, row.scrollLeft]));
+  shelfObserver.disconnect();
+  catalogue.innerHTML = html || (mode === 'search' || mode === 'all' || !followPanel.hidden ? '' : '<p class="empty-state">Aucune vidéo dans cette rubrique.</p>');
+  for (const row of catalogue.querySelectorAll('[data-shelf]')) {
+    row.scrollLeft = offsets.get(row.dataset.shelf) || 0;
+    shelfObserver.observe(row);
+  }
 }
 async function openProfiles() {
   document.querySelector('#profiles').classList.add('open');
+  loadPlaybackPreferences();
   const response = await fetch('/api/profiles');
   const { profiles, active } = await response.json();
   const current = profiles.find(profile => profile.id === active);
@@ -749,6 +1009,16 @@ const googleDisconnect = document.querySelector('#googleDisconnect');
 let googlePoll = 0;
 let subscriptionLoad = 0;
 let subscriptionsMessage = 'Chargement des abonnements…';
+let subscriptionChannels = [];
+let subscriptionChannel = '';
+let subscriptionConnected = null;
+let subscriptionChecking = false;
+
+function clearSubscriptionFeed() {
+  subscriptions = [];
+  subscriptionChannels = [];
+  subscriptionChannel = '';
+}
 
 async function googleRequest(action, data) {
   const options = data === undefined ? {} : {
@@ -838,6 +1108,12 @@ async function beginGoogleConnect(poll) {
       if (state.connected) {
         renderGoogleState(state);
         document.querySelector('#account').textContent = 'Compte Google ✓';
+        subscriptionLoad++;
+        subscriptionChecking = false;
+        clearSubscriptionFeed();
+        subscriptionConnected = true;
+        subscriptionsMessage = 'Chargement des abonnements…';
+        render(allItems);
         loadSubscriptions();
         return;
       }
@@ -853,12 +1129,14 @@ async function beginGoogleConnect(poll) {
 async function disconnectGoogle() {
   googlePoll++;
   subscriptionLoad++;
+  subscriptionChecking = false;
   try {
     await googleRequest('disconnect', {});
     document.querySelector('#account').textContent = 'Connecter Google';
     renderGoogleState(await googleRequest('status'));
     googleMessage.textContent = 'Compte déconnecté.';
-    subscriptions = [];
+    clearSubscriptionFeed();
+    subscriptionConnected = false;
     subscriptionsMessage = 'Connecte ton compte Google pour retrouver tes abonnements.';
     trending = [];
     render(allItems);
@@ -875,21 +1153,25 @@ function home() {
   selectedSeason = 0;
   mode = 'all';
   rememberView();
-  status.textContent = 'Accueil cinéma';
+  status.textContent = '';
+  render(allItems);
   load();
 }
 
-function setView(view) {
+function setView(view, genre = '', tag = '') {
   tripPollId++;
   tripStatusPanel.hidden = true;
   cancelSearch();
   selectedSeries = null;
   selectedSeason = 0;
+  selectedGenre = genre;
+  selectedTag = tag;
   mode = view;
+  resumeNotice.hidden = true;
   rememberView();
   render(allItems);
   status.textContent = viewLabels[view] || 'Catalogue';
-  if (view === 'library') window.scrollTo(0, 0);
+  if (view === 'library' || view === 'subscriptions') window.scrollTo(0, 0);
   if (view === 'offline') showTripStatus();
   if (view === 'subscriptions') loadSubscriptions();
   if (view === 'playlists') loadPlaylists();
@@ -898,8 +1180,8 @@ function setView(view) {
 async function load({ refreshYouTube = true } = {}) {
   const request = ++catalogueLoad;
   try {
-    const [profiles, items, history] = await Promise.all(
-      ['/api/profiles', '/api/library', '/api/search-history'].map(async url => {
+    const [profiles, items] = await Promise.all(
+      ['/api/profiles', '/api/library'].map(async url => {
         const response = await fetch(url);
         if (!response.ok) throw Error(response.statusText);
         return response.json();
@@ -907,11 +1189,21 @@ async function load({ refreshYouTube = true } = {}) {
     );
     if (request !== catalogueLoad) return;
     const active = profiles.profiles.find(profile => profile.id === profiles.active);
+    if (followedProfile !== profiles.active) {
+      followedProfile = profiles.active;
+      lastHiddenTitle = null;
+      resumeNotice.hidden = true;
+      if (playbackPreferences?.profile !== profiles.active) loadPlaybackPreferences();
+      followed = [];
+      seriesLoad++;
+    }
     document.querySelector('#profileButton').textContent = (active?.avatar || '🍿') + ' ' + (active?.name || 'Principal');
-    if (browsableViews.has(mode) && status.textContent === 'Chargement de votre catalogue…') status.textContent = viewLabels[mode];
+    if (status.textContent === loadingLabel || status.textContent.startsWith('Impossible de charger la bibliothèque.')) {
+      status.textContent = viewLabels[mode] || '';
+    }
     allItems = items;
-    searchHistory = history;
     render(allItems);
+    loadFollowedSeries();
     if (refreshYouTube) loadSubscriptions();
   } catch (error) {
     if (request === catalogueLoad) status.textContent = 'Impossible de charger la bibliothèque. ' + error.message;
@@ -921,42 +1213,67 @@ window.refreshYouTubeOnReturn = () => {
   if (mode === 'all' || mode === 'subscriptions') loadSubscriptions();
 };
 
-async function loadSubscriptions() {
+async function loadSubscriptions({ force = false } = {}) {
+  if (subscriptionChecking) return;
   const load = ++subscriptionLoad;
-  const refresh = async (name, onResult) => {
-    try {
-      const result = await googleRequest(name);
+  const redraw = () => {
+    if (load === subscriptionLoad && ['all', 'subscriptions', 'catalogue'].includes(mode)) render(allItems);
+  };
+  const updateFeed = result => {
+    subscriptions = result.items || [];
+    subscriptionChannels = result.channels || [];
+    if (!subscriptionChannels.some(channel => channel.id === subscriptionChannel)) subscriptionChannel = '';
+  };
+
+  subscriptionChecking = true;
+  if (force) {
+    subscriptionsMessage = 'Actualisation des abonnements…';
+    redraw();
+  }
+  try {
+    if (!subscriptions.length && !subscriptionChannels.length) {
+      const saved = await googleRequest('suggestions?cached=1').catch(() => null);
       if (load !== subscriptionLoad) return;
-      onResult(result);
-      if (mode === 'all' || mode === 'subscriptions') render(allItems);
-    } catch (error) {
-      if (load !== subscriptionLoad || name !== 'suggestions') return;
-      subscriptionsMessage = error.message;
-      if (mode === 'all' || mode === 'subscriptions') {
-        status.textContent = error.message;
-        render(allItems);
+      if (saved && (saved.items?.length || saved.channels?.length)) {
+        updateFeed(saved);
+        redraw();
       }
     }
-  };
-  await Promise.all([
-    refresh('trending', result => { trending = result.items || []; }),
-    refresh('suggestions', result => {
-      subscriptions = result.items || [];
-      subscriptionsMessage = result.connected
-        ? 'Aucune nouveauté de tes abonnements pour le moment.'
-        : result.notice || 'Connecte ton compte Google pour retrouver tes abonnements.';
-      document.querySelector('#account').textContent = result.connected ? 'Compte Google ✓' : 'Connecter Google';
-      if (mode === 'all' || mode === 'subscriptions') {
-        status.textContent = result.notice || (result.connected
-          ? mode === 'subscriptions' ? 'Nouveautés de tes abonnements YouTube' : ''
-          : subscriptionsMessage);
-      }
-    })
-  ]);
+    const result = await googleRequest(force ? 'suggestions?refresh=1' : 'suggestions');
+    if (load !== subscriptionLoad) return;
+    updateFeed(result);
+    subscriptionConnected = result.connected;
+    subscriptionsMessage = result.notice || (subscriptions.length ? '' :
+      result.connected ? 'Aucune vidéo récente de plus de trois minutes.' :
+      'Connecte ton compte Google pour retrouver tes abonnements.');
+    document.querySelector('#account').textContent = result.connected ? 'Compte Google ✓' : 'Connecter Google';
+  } catch {
+    if (load === subscriptionLoad) subscriptionsMessage = 'Impossible d’actualiser les abonnements YouTube.';
+  } finally {
+    if (load === subscriptionLoad) {
+      subscriptionChecking = false;
+      redraw();
+    }
+  }
+  // Refresh trending after the subscriptions feed so it never delays its display.
+  if (!force && load === subscriptionLoad) {
+    const result = await googleRequest('trending').catch(() => null);
+    if (result && load === subscriptionLoad) {
+      trending = result.items || [];
+      redraw();
+    }
+  }
 }
 
-function category(term) {
-  searchField.value = term;
+function category(genre) {
+  document.querySelector('#catalogueAvailability').value = '';
+  document.querySelector('#catalogueDuration').value = '';
+  setView('catalogue', genre);
+  catalogueFilters.scrollIntoView({ block: 'start' });
+}
+
+function searchInSelectedGenre() {
+  searchField.value = selectedTag || selectedGenre;
   search();
 }
 
@@ -994,7 +1311,7 @@ async function search() {
       return;
     }
     searchItems = results;
-    searchMessage = youtubeIdInQuery(term) && results.length ? 'Vidéo correspondant au lien' : results.length ? 'Résultats YouTube de plus de 3 min' : 'Aucun résultat YouTube de plus de 3 min.';
+    searchMessage = youtubeIdInQuery(term) && results.length ? 'Vidéo correspondant au lien' : results.length ? 'Résultats YouTube de plus de 3 min' : 'Aucun nouveau résultat trouvé sur YouTube.';
   } catch (error) {
     if (searchRequest !== request) return;
     searchMessage = 'La recherche YouTube est indisponible. Les résultats de ta bibliothèque restent visibles.';

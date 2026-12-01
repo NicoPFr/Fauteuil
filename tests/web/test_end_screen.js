@@ -20,6 +20,7 @@ function fixture() {
   const movie = { currentTime: 60, duration: 60, events: {}, addEventListener(type, callback) { this.events[type] = callback; } };
   const context = { document: { querySelector: element }, movie, allItems: [], subscriptions: [], trending: [],
     activeId: 'current', playerGeneration: 1, activePath: '/test.mp4',
+    playbackPreferences: null,
     esc: text => String(text), detailLink: id => '/detail?id=' + id, contentKey: item => item.id,
     Date: { now: () => clock }, setInterval(callback) { intervals.add(callback); return callback; }, clearInterval(callback) { intervals.delete(callback); }, clearTimeout() {},
     localStorage: { getItem(key) { return storage.get(key) ?? null; }, setItem(key, value) { storage.set(key, value); } },
@@ -43,9 +44,11 @@ function fixture() {
   const series = fixture();
   series.context.episode = { id: 'next', title: 'Episode 2', media_url: '/local.mp4' };
   vm.runInContext('scheduleNextEpisode(episode)', series.context);
-  assert.match(series.element('#nextEpisodeCountdown').textContent, /15 s/);
-  series.advance(14999); assert.equal(series.opened.length, 0);
-  series.advance(1); assert.equal(series.opened.length, 1);
+  assert.match(series.element('#nextEpisodeCountdown').textContent, /5 s/);
+  series.advance(4999); assert.equal(series.opened.length, 0);
+  series.advance(1);
+  await new Promise(setImmediate);
+  assert.equal(series.opened.length, 1);
 
   const cancelled = fixture(); cancelled.context.episode = series.context.episode;
   vm.runInContext('scheduleNextEpisode(episode); cancelNextEpisode()', cancelled.context);
@@ -71,5 +74,5 @@ function fixture() {
   const replay = fixture(); replay.context.fetch = async () => ({ ok: true, json: async () => ({ ok: true, path: '/fresh.mp4', media_url: '/api/stream/new/index.m3u8' }) });
   await replay.element('#replayVideo').events.click({ currentTarget: replay.element('#replayVideo') });
   assert.equal(replay.opened[0].start, 0); assert.equal(replay.opened[0].id, 'current');
-  console.log('PASS: persistent end card, 15-second autoplay, cancel, saved preference, offline end, partial failure and replay');
+  console.log('PASS: persistent end card, 5-second autoplay, cancel, saved preference, offline end, partial failure and replay');
 })().catch(error => { console.error(error); process.exitCode = 1; });

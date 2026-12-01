@@ -11,7 +11,16 @@ COLLECTION = 'PLFAUTEUILDEMO01'
 TITLES = [('Horizon', 'horizon', 'Documentaires', 1680), ('Les heures bleues', 'bleu', 'Cinéma', 5400),
           ('Orbites', 'orbites', 'Sciences', 2400), ('Le grand dehors', 'dehors', 'Documentaires', 2100),
           ('À contre-jour', 'jour', 'Cinéma', 4200), ('Lignes de fuite', 'lignes', 'Voyages', 1800)]
-ITEMS = [dict(id=f'demo{i:07d}', title=title, thumbnail=f'/demo-assets/{slug}.svg', duration=duration,
+DESCRIPTIONS = {
+    'horizon': 'Au lever du jour, une randonneuse quitte la vallée pour rejoindre les crêtes des Dolomites. Au fil de son ascension, la brume se lève et dévoile un autre visage de la montagne.',
+    'bleu': 'Dans un café parisien, une femme attend un appel qui pourrait changer le cours de sa nuit. Dehors, les dernières lumières se reflètent sur le pavé mouillé.',
+    'orbites': 'Une expédition s’aventure entre les anneaux de Saturne pour comprendre leur formation. Les images du voyage révèlent un paysage de glace et de poussière en mouvement.',
+    'dehors': 'Deux voyageurs suivent une piste qui traverse les canyons. À mesure qu’ils s’éloignent de la route principale, ils découvrent une région façonnée par le vent et le temps.',
+    'jour': 'Une surfeuse revient sur la plage où elle a pris sa première vague. Elle y passe une journée entière, du calme de l’aube à la dernière vague du soir.',
+    'lignes': 'Une route traverse une forêt noyée dans la brume. Étape après étape, le trajet révèle les paysages et les villages qui se cachent entre ses virages.',
+}
+ITEMS = [dict(id=f'demo{i:07d}', title=title, thumbnail=f'/demo-assets/{slug}.jpg', duration=duration,
+              description=DESCRIPTIONS[slug],
               channel='Studio Fauteuil', genre=genre, local=True, kept=False, downloaded=False,
               watchlisted=i in (0, 2, 4), added_at=1700000000+i,
               progress={'current':420, 'duration':duration, 'updated':1800000000} if i == 0 else None)
@@ -40,7 +49,7 @@ class Demo(http.server.SimpleHTTPRequestHandler):
         if route == '/api/details':
             ident = urllib.parse.parse_qs(url.query).get('id',[''])[0]
             item = next((entry for entry in ITEMS if entry['id']==ident),ITEMS[0])
-            return self.send_json(dict(item, description='Une bibliothèque de démonstration. Des paysages à parcourir, des histoires à retrouver, et le plaisir de prendre le temps.\n\nIllustration originale — Studio Fauteuil.'))
+            return self.send_json(item)
         if route == '/api/playlists':return self.send_json({'items':[{'id':COLLECTION,'title':'Prendre le large','thumbnail':ITEMS[0]['thumbnail'],'channel':'Bibliothèque de démonstration','total':6,'loaded_at':1}]})
         if route == '/api/playlist':return self.send_json({'id':COLLECTION,'title':'Prendre le large','description':'Six histoires, dans le bon ordre. Une collection de démonstration, prête à suivre le voyage.','total':6,'loaded_at':1,'filtered':0,'items':[dict(item,position=i,available=True,finished=False) for i,item in enumerate(ITEMS)]})
         if route == '/detail':self.path='/detail.html'

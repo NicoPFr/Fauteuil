@@ -152,27 +152,3 @@ extension Video {
         return fields.contains { $0.range(of: text, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
     }
 }
-
-struct SeasonBrowser<Card: View>: View {
-    let videos: [Video]
-    @Binding var selected: Int?
-    @ViewBuilder let card: (Video) -> Card
-
-    var body: some View {
-        let seasons = Dictionary(grouping: videos) { $0.seasonNumber ?? 0 }
-        let numbers = seasons.keys.sorted()
-        if let first = numbers.first {
-            let active = selected.flatMap { seasons[$0] == nil ? nil : $0 } ?? first
-            if numbers.count > 1 {
-                Picker("Saison", selection: Binding(get: { active }, set: { selected = $0 })) {
-                    ForEach(numbers, id: \.self) { Text($0 == 0 ? "Épisodes" : "Saison \($0)").tag($0) }
-                }.fixedSize()
-            } else if active > 0 {
-                sectionHeading("Saison \(active)")
-            }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 165, maximum: 285), spacing: 14)], spacing: 16) {
-                ForEach(LibraryOrder.title.sort(seasons[active] ?? [])) { video in card(video) }
-            }
-        }
-    }
-}

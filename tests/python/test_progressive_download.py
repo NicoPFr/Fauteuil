@@ -3,12 +3,15 @@ import functools
 import http.server
 import json
 import os
+from collections import OrderedDict
 from pathlib import Path
 import subprocess
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from fauteuil.downloads import startup
 
 
 class QuietServer(http.server.SimpleHTTPRequestHandler):
@@ -17,6 +20,53 @@ class QuietServer(http.server.SimpleHTTPRequestHandler):
 
 
 class ProgressiveDownloadTest(unittest.TestCase):
+    def test_fiche_and_playback_share_one_extraction_without_disclosing_stream_urls(self):
+        ident = "abcdefghijk"
+        raw = json.dumps({
+            "id": ident, "title": "Une vidéo", "duration": 1800,
+            "requested_formats": [{"url": "https://example.com/signed-stream"}],
+        }).encode()
+        result = subprocess.CompletedProcess([], 0, raw, b"")
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(startup, "cache", OrderedDict()),
+            patch.object(startup.subprocess, "run", return_value=result) as extract,
+        ):
+            stage = Path(directory)
+            startup.warm(ident)
+            self.assertEqual(startup.prepared_details(ident), {"id": ident, "title": "Une vidéo", "duration": 1800})
+            self.assertEqual(list(stage.iterdir()), [])
+            startup.write_prepared_info(ident, stage)
+            self.assertEqual((stage / ".cinema-startup.json").read_bytes(), raw)
+            extract.assert_called_once()
+
+    def test_downloader_keeps_vtt_sidecar_for_bundled_playback(self):
+        script = Path(__file__).resolve().parents[2] / "ytmp4.sh"
+        with tempfile.TemporaryDirectory(prefix="fauteuil-sidecar-") as temporary:
+            root = Path(temporary)
+            tools = root / "bin"
+            tools.mkdir()
+            # Record yt-dlp's actual arguments without downloading anything.
+            for name, content in {
+                "yt-dlp": '#!/bin/sh\nprintf "%s\\n" "$@"\n',
+                "ffmpeg": "#!/bin/sh\nexit 0\n",
+                "python3": "#!/bin/sh\nexit 0\n",
+            }.items():
+                tool = tools / name
+                tool.write_text(content)
+                tool.chmod(0o700)
+            environment = dict(os.environ, FAUTEUIL_RUNTIME=str(root),
+                               YT_MOVIES_DIR=str(root / "media"), YT_CINEMA_STREAM="0")
+            command = ["bash", str(script), "--no-archive", "--fr-subs",
+                       "https://www.youtube.com/watch?v=abcdefghijk"]
+            for app_download in ("0", "1"):
+                result = subprocess.check_output(
+                    command, env=dict(environment, YT_CINEMA_PROGRESS=app_download), text=True,
+                ).splitlines()
+                self.assertIn("--write-subs", result)
+                self.assertIn("vtt", result)
+                self.assertEqual("--embed-subs" in result, app_download == "0")
+
     def test_real_extractor_destination_and_complete_media(self):
         helper = Path(__file__).resolve().parents[2] / 'ytmp4-stream.py'
         with tempfile.TemporaryDirectory(prefix='fauteuil-progressive-') as temporary:
@@ -38,10 +88,13 @@ class ProgressiveDownloadTest(unittest.TestCase):
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
             url = f'http://127.0.0.1:{server.server_port}/fixture.mp4'
+            (root / 'fixture.vtt').write_text('WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nBonjour\n')
             metadata = root / 'metadata.json'
             metadata.write_text(json.dumps({
                 'id': 'fixture', 'title': 'Film : français / essai', 'duration': 4,
+                'channel': 'Studio du lac', 'upload_date': '20261001',
                 'extractor': 'generic', 'extractor_key': 'Generic', 'webpage_url': url,
+                'subtitles': {'fr': [{'url': url.replace('.mp4', '.vtt'), 'ext': 'vtt'}]},
                 'formats': [{'format_id': 'mp4', 'url': url, 'ext': 'mp4',
                              'vcodec': 'avc1', 'acodec': 'mp4a', 'filesize': source.stat().st_size}]
             }))
@@ -52,7 +105,7 @@ class ProgressiveDownloadTest(unittest.TestCase):
             def local_extraction(command, *args, **kwargs):
                 # Substitute only YouTube extraction. The real yt-dlp executable still
                 # selects formats, sanitizes paths and emits its current JSON schema.
-                if command[0] == 'yt-dlp':
+                if command[0] == 'yt-dlp' and '--load-info-json' not in command:
                     command = command[:-2] + ['--load-info-json', str(metadata)]
                 return actual_run(command, *args, **kwargs)
 
@@ -64,14 +117,18 @@ class ProgressiveDownloadTest(unittest.TestCase):
             output = Path(state['path'])
             self.assertTrue(output.is_relative_to(stage / 'Movies'))
             self.assertTrue(output.is_file())
+            self.assertTrue(output.with_suffix('.fr.vtt').is_file())
             self.assertTrue(state['complete'])
             playlist = (stage / 'stream/index.m3u8').read_text()
             self.assertIn('#EXT-X-ENDLIST', playlist)
             probe = json.loads(subprocess.check_output([
-                'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_name',
+                'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_name:format_tags=artist,comment,date',
                 '-of', 'json', str(output)
             ]))
             self.assertAlmostEqual(float(probe['format']['duration']), 4, delta=.2)
+            self.assertEqual(probe['format']['tags']['artist'], 'Studio du lac')
+            self.assertEqual(probe['format']['tags']['comment'], url)
+            self.assertEqual(probe['format']['tags']['date'], '20261001')
             self.assertEqual({s['codec_name'] for s in probe['streams']}, {'h264', 'aac'})
             self.assertEqual(source.read_bytes(), original)
 
@@ -85,17 +142,25 @@ class ProgressiveDownloadTest(unittest.TestCase):
             info = json.loads(metadata.read_text())
             info['formats'] = [
                 {'format_id': '137', 'url': url.replace('fixture.mp4', 'video.mp4'),
-                 'ext': 'mp4', 'vcodec': 'avc1', 'acodec': 'none'},
+                 'ext': 'mp4', 'vcodec': 'avc1', 'acodec': 'none', 'available_at': 105},
                 {'format_id': '140', 'url': url.replace('fixture.mp4', 'audio.m4a'),
-                 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a', 'language': 'fr'}
+                 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a', 'language': 'fr', 'available_at': 108}
             ]
             metadata.write_text(json.dumps(info))
             separate = root / 'separate'
             separate.mkdir()
-            with patch('subprocess.run', side_effect=local_extraction), \
+            sleep = Mock()
+            warmed = local_extraction(namespace['extraction_command'](url), capture_output=True, text=True)
+            self.assertEqual(warmed.returncode, 0)
+            (separate / '.cinema-startup.json').write_text(warmed.stdout)
+            with patch('subprocess.run', wraps=actual_run) as subprocess_run, \
                  patch('sys.argv', [str(helper), url]), \
+                 patch.dict(namespace, {'sleep': sleep, 'time': lambda: 100}), \
                  patch.dict(os.environ, {'YT_MOVIES_DIR': str(separate), 'YT_CINEMA_RESERVE_BYTES': '0'}):
                 self.assertEqual(namespace['main'](), 0)
+            sleep.assert_called_once_with(8)
+            self.assertFalse((separate / '.cinema-startup.json').exists())
+            self.assertFalse(any('--dump-single-json' in call.args[0] for call in subprocess_run.call_args_list))
             state = json.loads((separate / '.cinema-stream.json').read_text())
             output = Path(state['path'])
             self.assertTrue(output.is_relative_to(separate / 'Movies'))

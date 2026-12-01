@@ -9,6 +9,8 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
     private var hosting: NSHostingView<CatalogueView>?
     private var server: Process?
+    private var keyboardMonitor: Any?
+    private var episodeChecks: Task<Void, Never>?
     private var instanceLock: Int32 = -1
     private var terminationPending = false
     private var ready = false
@@ -60,8 +62,13 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.contentView = hosting
         self.window = window
         self.hosting = hosting
+        // Keep playback shortcuts independent of the visibility of the control bar.
+        keyboardMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self, weak window] event in
+            guard let self, let window else { return event }
+            return PlayerKeyboard.handle(event, in: window, model: self.model) ? nil : event
+        }
         model.importFiles = { [weak self] in self?.showImportPanel() }
-        model.toggleFullScreen = { [weak self] in self?.window?.toggleFullScreen(nil) }
+        model.toggleFullScreen = { [weak self] in self?.toggleMainWindowFullScreen() }
         window.center()
         window.setFrameUsingName("FauteuilMainWindow")
         window.setFrameAutosaveName("FauteuilMainWindow")
@@ -118,6 +125,13 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 ready = true
                 await model.reload()
                 model.refreshFeed()
+                episodeChecks = Task {
+                    while !Task.isCancelled {
+                        await model.refreshEpisodes()
+                        do { try await Task.sleep(for: .seconds(300)) }
+                        catch { break }
+                    }
+                }
                 return
             }
             try? await Task.sleep(for: .milliseconds(150))
@@ -146,9 +160,22 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if ready, [.home, .subscriptions].contains(model.destination) { model.refreshFeed() }
     }
 
-    func windowWillEnterFullScreen(_ notification: Notification) { model.fullScreen = true }
-    func windowDidExitFullScreen(_ notification: Notification) { model.fullScreen = false }
-    func windowDidFailToEnterFullScreen(_ window: NSWindow) { model.fullScreen = false }
+    func windowWillEnterFullScreen(_ notification: Notification) { model.fullScreenTransitioning = true }
+    func windowWillExitFullScreen(_ notification: Notification) { model.fullScreenTransitioning = true }
+    func windowDidEnterFullScreen(_ notification: Notification) { settleFullScreen(true) }
+    func windowDidExitFullScreen(_ notification: Notification) { settleFullScreen(false) }
+    func windowDidFailToEnterFullScreen(_ window: NSWindow) { settleFullScreen(false) }
+    func windowDidFailToExitFullScreen(_ window: NSWindow) { settleFullScreen(true) }
+
+    private func settleFullScreen(_ fullScreen: Bool) {
+        model.fullScreen = fullScreen
+        model.fullScreenTransitioning = false
+    }
+
+    @objc private func toggleMainWindowFullScreen() {
+        guard let window, !model.fullScreenTransitioning else { return }
+        window.toggleFullScreen(nil)
+    }
 
     @objc private func showImportPanel() {
         guard ready, let window, window.attachedSheet == nil else { return }
@@ -193,9 +220,9 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         edit.addItem(.separator())
         add(edit, "Rechercher dans Fauteuil", #selector(focusSearch), "f", target: self)
         let view = section("Présentation")
-        let fullscreen = NSMenuItem(title: "Basculer en plein écran", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
+        let fullscreen = NSMenuItem(title: "Basculer en plein écran", action: #selector(toggleMainWindowFullScreen), keyEquivalent: "f")
         fullscreen.keyEquivalentModifierMask = [.command, .control]
-        fullscreen.target = window
+        fullscreen.target = self
         view.addItem(fullscreen)
         NSApp.mainMenu = main
     }
@@ -203,7 +230,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func focusSearch() {
         guard window?.attachedSheet == nil else { return }
         Task {
-            if model.playing != nil { await model.closePlayer() }
+            if model.playerVideo != nil { await model.closePlayer() }
             model.focusSearch = UUID()
         }
     }
@@ -229,6 +256,8 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
+        episodeChecks?.cancel()
         if let server, server.isRunning { server.terminate() }
         if instanceLock >= 0 { close(instanceLock) }
     }

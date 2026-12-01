@@ -4,7 +4,7 @@ const previousView = detailParams.get('from') || '';
 const returnHash = previousView.startsWith('#') && previousView.length <= 2048 ? previousView : '';
 const el = name => document.getElementById(name);
 const watch = el('watch');
-const youtubeButton = el('youtubeBtn');
+const restartDetail = el('restartDetail');
 const keep = el('keepBtn');
 const status = el('status');
 const cover = el('cover');
@@ -18,7 +18,7 @@ async function request(path, body) {
   });
   if (!response.ok) throw Error('Impossible de charger cette vidéo.');
   const result = await response.json();
-  if (result.error) throw Error(result.error);
+  if (result.error) throw Object.assign(new Error(result.error), { code: result.code });
   return result;
 }
 
@@ -26,39 +26,42 @@ const onlineOnlyStates = {
   is_live: 'En direct sur YouTube · indisponible hors ligne',
   is_upcoming: 'Diffusion à venir · indisponible hors ligne',
   post_live: 'Replay en préparation sur YouTube',
-  unavailable: 'Téléchargement indisponible'
+  restricted: 'Accès restreint sur YouTube'
 };
 
 function updateAvailability() {
   const offline = item.local || item.downloaded;
+  const auth = !offline && item.youtube_state === 'auth_required';
   const limitation = offline ? '' : onlineOnlyStates[item.youtube_state];
   const availability = item.kept ? 'Conservée hors ligne' : offline ? 'Disponible hors ligne'
-    : limitation || 'Connexion requise pour télécharger';
+    : auth ? 'Vérification demandée par YouTube' : limitation || 'Connexion requise pour télécharger';
   el('meta').textContent = [item.channel, item.genre, item.duration ? Math.floor(item.duration / 60) + ' min' : '', availability]
     .filter(Boolean).join(' · ');
-  watch.textContent = item.progress?.current > 10
+  watch.textContent = auth ? 'Réessayer' : item.progress?.current > 10
     ? '▶ Reprendre à ' + Math.floor(item.progress.current / 60) + ' min'
     : '▶ Lire';
   watch.hidden = Boolean(limitation);
-  youtubeButton.hidden = !limitation;
-  youtubeButton.textContent = item.youtube_state === 'is_live' ? 'Regarder le direct sur YouTube' : 'Ouvrir sur YouTube';
+  restartDetail.hidden = Boolean(limitation) || !(item.progress?.current > 5);
   keep.hidden = Boolean(item.local || item.kept || limitation);
   el('removeDownloadBtn').hidden = Boolean(item.local || !item.downloaded);
 }
 
-youtubeButton.addEventListener('click', async () => {
-  youtubeButton.disabled = true;
-  try {
-    await request('/api/youtube/open', { id });
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    youtubeButton.disabled = false;
-  }
-});
+function renderFilterLinks(container, labels, filter) {
+  container.replaceChildren(...labels.map(label => {
+    const link = document.createElement('a');
+    link.textContent = label;
+    link.href = '/#' + new URLSearchParams({ vue: 'catalogue', [filter]: label });
+    return link;
+  }));
+  container.hidden = !labels.length;
+}
 
 function renderDetails() {
   el('title').textContent = item.title || 'Vidéo';
+  const topics = item.topics || [];
+  const tags = (item.tag_labels || item.tags || []).filter(label => !topics.includes(label));
+  renderFilterLinks(el('detailTopics'), topics, 'genre');
+  renderFilterLinks(el('detailTags'), tags, 'tag');
   el('desc').textContent = item.description || (item.metadata_pending ? 'Chargement du synopsis…' : 'Aucune description fournie.');
   el('desc').setAttribute('aria-busy', String(Boolean(item.metadata_pending)));
   if (item.thumbnail && cover.getAttribute('src') !== item.thumbnail) {
@@ -75,12 +78,17 @@ async function init() {
   item = await request(url + '&preview=1');
   renderDetails();
   if (item.notice) status.textContent = item.notice;
-  watch.disabled = false;
+  watch.disabled = restartDetail.disabled = false;
+  if (detailParams.get('autoplay') === '1') {
+    detailParams.delete('autoplay');
+    history.replaceState(null, '', '/detail?' + detailParams);
+    if (!watch.hidden) return launch();
+  }
   if (!item.metadata_pending) return;
 
   try {
     const full = await request(url);
-    for (const field of ['title', 'channel', 'description', 'duration', 'genre', 'thumbnail', 'youtube_state']) {
+    for (const field of ['title', 'channel', 'description', 'duration', 'genre', 'tags', 'topics', 'tag_labels', 'thumbnail', 'youtube_state']) {
       if (Object.hasOwn(full, field)) item[field] = full[field];
     }
     if (full.notice && !status.textContent) status.textContent = full.notice;
@@ -127,22 +135,28 @@ function trackDownload() {
   };
 }
 
-async function launch() {
+async function launch(start = item.progress?.current || 0) {
+  if (watch.disabled || watch.hidden) return;
   const offline = item.local || item.downloaded;
   status.textContent = offline ? 'Ouverture de la vidéo…' : 'Préparation de la vidéo…';
-  watch.disabled = keep.disabled = true;
+  watch.disabled = restartDetail.disabled = keep.disabled = true;
   const stopTracking = offline ? null : trackDownload();
   try {
-    const result = await request('/api/play', { id, start: item.progress?.current || 0 });
+    const result = await request('/api/play', { id, start });
     if (!result.media_url) throw Error('Le fichier vidéo est indisponible.');
     const params = new URLSearchParams({
-      play: result.media_url, path: result.path, id: result.id || id, detail: id, start: item.progress?.current || 0, duration: result.duration || 0
+      play: result.media_url, path: result.path, id: result.id || id, detail: id, start,
+      duration: result.duration || 0, title: item.title || ''
     });
     if (detailParams.get('playlist')) { params.set('playlist', detailParams.get('playlist')); params.set('position', detailParams.get('position') || '0'); }
     location.href = '/?' + params + returnHash;
   } catch (error) {
     status.textContent = error.message;
-    watch.disabled = keep.disabled = false;
+    if (error.code === 'youtube_auth_required') {
+      item.youtube_state = 'auth_required';
+      updateAvailability();
+    }
+    watch.disabled = restartDetail.disabled = keep.disabled = false;
     watch.textContent = 'Réessayer';
   } finally {
     stopTracking?.();
@@ -150,7 +164,7 @@ async function launch() {
 }
 
 async function keepOffline() {
-  watch.disabled = keep.disabled = true;
+  watch.disabled = restartDetail.disabled = keep.disabled = true;
   status.textContent = item.downloaded ? 'Enregistrement dans Hors ligne…' : 'Téléchargement pour Hors ligne…';
   const stopTracking = item.downloaded ? null : trackDownload();
   try {
@@ -162,9 +176,13 @@ async function keepOffline() {
     status.textContent = 'Vidéo prête dans Hors ligne.';
   } catch (error) {
     status.textContent = error.message;
+    if (error.code === 'youtube_auth_required') {
+      item.youtube_state = 'auth_required';
+      updateAvailability();
+    }
   } finally {
     stopTracking?.();
-    watch.disabled = keep.disabled = false;
+    watch.disabled = restartDetail.disabled = keep.disabled = false;
   }
 }
 
@@ -174,7 +192,7 @@ removeDialog.addEventListener('close', async () => {
   removeDialog.returnValue = '';
   if (!confirmed) return;
   const button = el('removeDownloadBtn');
-  watch.disabled = keep.disabled = button.disabled = true;
+  watch.disabled = restartDetail.disabled = keep.disabled = button.disabled = true;
   try {
     const result = await request('/api/download/remove', { id });
     if (!result.ok) throw Error('Impossible de retirer ce téléchargement.');
@@ -188,7 +206,7 @@ removeDialog.addEventListener('close', async () => {
   } catch (error) {
     status.textContent = error.message;
   } finally {
-    watch.disabled = keep.disabled = button.disabled = false;
+    watch.disabled = restartDetail.disabled = keep.disabled = button.disabled = false;
   }
 });
 

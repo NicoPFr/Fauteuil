@@ -1,0 +1,177 @@
+
+:root[data-appearance="spring"] {
+  --accent: #a9e5bd; --action: #27664a; --glow: #345e49;
+  --canvas: #101815; --surface: #1b2a22; --header: #0e1813; --line: #558966;
+}
+:root[data-appearance="summer"] {
+  --accent: #ffcc84; --action: #8c4222; --glow: #75402c;
+  --canvas: #1a1313; --surface: #312321; --header: #1c1413; --line: #9a6841;
+}
+:root[data-appearance="autumn"] {
+  --accent: #f6be98; --action: #8d482e; --glow: #683822;
+  --canvas: #171311; --surface: #2b221d; --header: #1b1411; --line: #88563c;
+}
+:root[data-appearance="winter"] {
+  --accent: #c0dcfa; --action: #345b83; --glow: #2d4669;
+  --canvas: #131821; --surface: #202a39; --header: #111a27; --line: #5f7ca1;
+}
+:root[data-appearance="halloween"] {
+  --accent: #ffc17d; --action: #87422a; --glow: #653443;
+  --canvas: #1b1420; --surface: #2b2030; --header: #1c1220; --line: #895674;
+  --hero-decoration: repeating-radial-gradient(ellipse at 88% 18%, transparent 0 23px, #ffc17d30 24px 25px, transparent 26px 36px);
+}
+:root[data-appearance="christmas"] {
+  --accent: #ffd3ac; --action: #8d3045; --glow: #355746;
+  --canvas: #121b16; --surface: #202e25; --header: #131e17; --line: #6b886d;
+  --hero-decoration: radial-gradient(circle, #fff0b6a6 1px, transparent 3px) 0 0 / 41px 37px,
+    radial-gradient(circle, #fff8 1px, transparent 2px) 17px 19px / 29px 53px;
+}
+:root[data-appearance="newyear"] {
+  --accent: #f7d799; --action: #645024; --glow: #554578;
+  --canvas: #151322; --surface: #272337; --header: #181524; --line: #8e785c;
+  --hero-decoration: repeating-conic-gradient(from 12deg at 84% 26%, #ffe9a747 0deg 1deg, transparent 1deg 22deg);
+}
+:root[data-appearance="valentine"] {
+  --accent: #ffb1c9; --action: #95204d; --glow: #6e244b;
+  --canvas: #22101d; --surface: #382032; --header: #240f20; --line: #ae617d;
+}
+:root[data-appearance="carnival"] {
+  --accent: #efc572; --action: #704078; --glow: #643983;
+  --canvas: #1c112a; --surface: #323043; --header: #20172d; --line: #956aa6;
+}
+:root[data-appearance="easter"] {
+  --accent: #f7c6de; --action: #664783; --glow: #3e5850;
+  --canvas: #1c1726; --surface: #302d40; --header: #201c2d; --line: #957cae;
+}
+:root[data-appearance="music"] {
+  --accent: #f9ba9a; --action: #973f51; --glow: #772b42;
+  --canvas: #21121d; --surface: #3a2331; --header: #2c1723; --line: #b26272;
+}
+:root[data-appearance="bastille"] {
+  --accent: #dde9ff; --action: #35549c; --glow: #334877;
+  --canvas: #131a30; --surface: #282e4a; --header: #171c35; --line: #8899d4;
+  --ribbon: linear-gradient(90deg, #556fd5, #fff, #ef6381);
+}
+:root[data-appearance="deco"] {
+  --accent: #f6d589; --action: #685019; --glow: #515027;
+  --canvas: #171711; --surface: #302c21; --header: #211c12; --line: #a88a4e;
+}
+:root[data-appearance="neon"] {
+  --accent: #71f7ea; --action: #82327a; --glow: #4e2169;
+  --canvas: #151229; --surface: #2b203c; --header: #201333; --line: #a661be;
+  --ribbon: linear-gradient(90deg, #ff75c2, #7eedeb, #ff75c2);
+}
+:root[data-appearance="starlight"] {
+  --accent: #d7cdff; --action: #484a8c; --glow: #333b76;
+  --canvas: #13132a; --surface: #272843; --header: #191932; --line: #7879b6;
+}
+
+:root[data-appearance] body {
+  min-height: 100vh;
+  background: radial-gradient(ellipse at 90% 0, var(--glow), transparent 44rem),
+    radial-gradient(ellipse at 0 95%, var(--header), transparent 32rem), var(--canvas);
+}
+:root[data-appearance] .top {
+  color: var(--accent);
+  background: var(--ribbon, linear-gradient(90deg, var(--header), var(--accent), var(--line))) bottom / 100% 3px no-repeat,
+    linear-gradient(105deg, var(--header) 61%, var(--surface));
+  box-shadow: 0 6px 24px #0005;
+}
+:root[data-appearance] .top.season-host :is(.nav, .logo) {
+  border-radius: 6px;
+  background-color: #17131bea;
+  text-shadow: 0 1px 3px #000;
+}
+:root[data-appearance] .top.season-host .nav.active { background-color: var(--surface); }
+:root[data-appearance] :is(.logo, .hero-context) { color: var(--accent); }
+:root[data-appearance] :where(.card, .primary-nav button.active, #profiles .panel) {
+  background-color: var(--surface);
+}
+:root[data-appearance] :where(.search, #watch, #removeDialog button[value="remove"]) {
+  background-color: var(--action);
+}
+:root[data-appearance] :is(.hero, .cover-frame) {
+  background: radial-gradient(ellipse at 82% 12%, var(--glow), var(--surface) 52%, var(--canvas));
+  box-shadow: 0 0 0 1px var(--line), 0 0 0 5px var(--surface), 0 16px 32px #0006;
+}
+:root[data-appearance] .hero:has(> #featuredCover[hidden]) {
+  background: var(--hero-decoration, none),
+    radial-gradient(ellipse at 82% 12%, var(--glow), var(--surface) 52%, var(--canvas));
+}
+:root[data-appearance] .hero {
+  border: 1px solid var(--line);
+}
+:root[data-appearance] .hero-content {
+  position: relative;
+  z-index: 1;
+}
+:root {
+  --vitrine-color: var(--accent);
+  --vitrine-shade: #ffffff36;
+}
+@supports (color: color-mix(in srgb, black 50%, white)) {
+  :root {
+    --vitrine-color: color-mix(in srgb, var(--accent) 83%, transparent);
+    --vitrine-shade: color-mix(in srgb, var(--accent) 24%, transparent);
+  }
+}
+:root[data-appearance] #featuredCover:not([hidden]) ~ .theme-vitrine {
+  display: none;
+}
+:root[data-appearance] .hero h1 { text-shadow: 0 2px 9px #000c; }
+@media (max-width: 620px) {
+  .hero .theme-vitrine { opacity: .88; }
+}
+:root[data-appearance] .rail h2 {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border-inline-start: 3px solid var(--accent);
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--surface), transparent min(90%, 690px));
+  box-shadow: 0 1px 0 var(--vitrine-shade);
+  padding: 6px 11px;
+}
+:root[data-appearance] .rail h2::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 42%;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent, var(--vitrine-shade)) bottom / 100% 1px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 6px, var(--vitrine-shade) 6px 9px, transparent 9px 13px) bottom / 100% 4px no-repeat;
+  mask-image: linear-gradient(90deg, transparent, #000 39%);
+}
+:root[data-appearance] :is(.rail h2, .card .info)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 0 36%;
+  pointer-events: none;
+  color: var(--vitrine-color);
+  background: var(--vitrine-pattern);
+  mask-image: linear-gradient(90deg, transparent 5%, #000 74%);
+  opacity: .48;
+}
+:root[data-appearance] .card {
+  box-shadow: inset 0 -2px var(--line), 0 0 0 1px var(--vitrine-shade);
+}
+:root[data-appearance] .card .info {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(110deg, var(--surface) 30%, var(--header));
+  box-shadow: inset 0 2px var(--vitrine-shade);
+}
+:root[data-appearance] .filters button:not(.on) {
+  border-color: var(--line);
+  background: linear-gradient(120deg, var(--surface), var(--canvas));
+}
+:root[data-appearance] .topics a {
+  box-shadow: inset 0 0 0 1px var(--line);
+  background-color: var(--surface);
+}
+:root[data-appearance] .bar i { background: var(--accent); }
+:root[data-appearance] #downloadProgress { accent-color: var(--accent); }

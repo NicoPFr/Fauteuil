@@ -151,6 +151,8 @@ class GoogleRoutes:
                             .get("url", ""),
                             "duration": duration,
                             "channel": sn.get("channelTitle", "YouTube"),
+                            "channel_id": sn.get("channelId") or "",
+                            "published_at": sn.get("publishedAt") or "",
                             **youtube_metadata(
                                 category_id=sn.get("categoryId"), tags=sn.get("tags")
                             ),

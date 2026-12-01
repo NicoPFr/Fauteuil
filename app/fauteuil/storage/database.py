@@ -25,10 +25,10 @@ def initialize():
         c.execute(
             "create table if not exists videos(id text primary key,title text,thumb text,duration integer,channel text)"
         )
-        if "genre" not in {row[1] for row in c.execute("pragma table_info(videos)")}:
-            c.execute("alter table videos add column genre text not null default ''")
-        if "tags" not in {row[1] for row in c.execute("pragma table_info(videos)")}:
-            c.execute("alter table videos add column tags text not null default '[]'")
+        columns = {row[1] for row in c.execute("pragma table_info(videos)")}
+        for column, default in (("genre", ""), ("tags", "[]"), ("channel_id", ""), ("published_at", "")):
+            if column not in columns:
+                c.execute(f"alter table videos add column {column} text not null default '{default}'")
         c.execute(
             "create table if not exists video_synopses(id text primary key, description text, fetched_at real)"
         )

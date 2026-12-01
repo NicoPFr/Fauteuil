@@ -7,21 +7,19 @@ import urllib.parse
 import urllib.parse as up
 
 from fauteuil import config
+from fauteuil.catalogue.playback import end_of_video
 from fauteuil.downloads.client import DownloadServiceUnavailable
 from fauteuil.media.index import playback_source
 from fauteuil.media.library import (
     VIDEO_CONTENT_TYPES,
-    display_title,
     is_local_video,
-    local_catalogue,
     local_cover,
-    local_youtube_file,
 )
 from fauteuil.media.preferences import playback_preferences, update_playback_preferences
 from fauteuil.media.progress import record_progress, set_resume_visibility
 from fauteuil.storage.database import active_profile, db
 from fauteuil.storage.files import regular_file_size
-from fauteuil.youtube.playlists import playlist_entries, playlist_id
+from fauteuil.youtube.playlists import playlist_id
 
 
 class MediaRoutes:
@@ -156,16 +154,34 @@ class MediaRoutes:
         video_id = urllib.parse.parse_qs(url.query).get("id", [""])[0]
         return self.send_json(self.server.downloads.download_status(video_id))
 
+    def warm_playback(self, data):
+        if not self.native_request():
+            return self.send_error(403)
+        video_id = data.get("id")
+        if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+            return self.send_json({"ok": False})
+        self.server.downloads.warm_playback(video_id)
+        return self.send_json({"ok": True})
+
     def subtitle(self, url):
         f = pathlib.Path(
             urllib.parse.parse_qs(url.query).get("path", [""])[0]
         ).resolve()
-        allowed = [config.MOVIES.resolve(), config.DOWNLOAD_ROOT.resolve()]
-        if not f.is_file() or not (
-            any(root in f.parents for root in allowed) or is_local_video(f)
-        ):
-            self.send_error(404)
-            return
+        downloads = config.DOWNLOAD_ROOT.resolve()
+        if not f.is_file():
+            parts = f.relative_to(downloads).parts if f.is_relative_to(downloads) else ()
+            if (
+                len(parts) < 3 or not re.fullmatch(r"[0-9a-f]{16}", parts[0])
+                or parts[1] != "Movies" or f.suffix != ".mp4"
+            ):
+                return self.send_error(404)
+            try:
+                if not self.server.downloads.is_active_stage(parts[0]):
+                    return self.send_error(404)
+            except DownloadServiceUnavailable:
+                return self.send_error(404)
+        elif not (downloads in f.parents or is_local_video(f)):
+            return self.send_error(404)
         candidates = [f.with_name(f.stem + ".fr.vtt"), f.with_suffix(".vtt")]
         sub = next((p for p in candidates if p.is_file() and not p.is_symlink()), None)
         if not sub:
@@ -178,82 +194,14 @@ class MediaRoutes:
         return
 
     def next_title(self, url):
-        vid = urllib.parse.parse_qs(url.query).get("id", [""])[0]
         query = up.parse_qs(url.query)
+        ident = query.get("id", [""])[0]
         playlist = playlist_id(query.get("playlist", [""])[0])
-        if playlist:
-            cached = playlist_entries(active_profile(), playlist)
-            try:
-                position = int(query.get("position", ["-1"])[0])
-            except ValueError:
-                return self.send_json({"next": None})
-            entries = cached["items"] if cached else []
-            current = next(
-                (entry for entry in entries if entry["position"] == position), None
-            )
-            if not current:
-                return self.send_json({"next": None})
-            local = (
-                local_youtube_file(current["id"]) if vid.startswith("local:") else None
-            )
-            if vid != current["id"] and (local is None or vid != "local:" + str(local)):
-                return self.send_json({"next": None})
-            following = next(
-                (entry for entry in entries if entry["position"] > position), None
-            )
-            if not following:
-                return self.send_json({"next": None})
-            return self.send_json(
-                {
-                    "next": dict(
-                        following,
-                        playlist_id=playlist,
-                        playlist_position=following["position"],
-                        start=(following.get("progress") or {}).get("current", 0),
-                    )
-                }
-            )
-        if not vid.startswith("local:"):
-            return self.send_json({"next": None})
-        f = pathlib.Path(vid[6:]).resolve()
-        if not is_local_video(f):
-            return self.send_json({"next": None})
-        catalogue = local_catalogue()
-        series_root = next((root for path, root, _ in catalogue if path == f), None)
-        if series_root is None:
-            return self.send_json({"next": None})
-        files = [path for path, root, _ in catalogue if root == series_root]
         try:
-            i = files.index(f)
+            position = int(query.get("position", ["-1"])[0])
         except ValueError:
-            return self.send_json({"next": None})
-        if i + 1 >= len(files):
-            return self.send_json({"next": None})
-        nxt = files[i + 1].resolve()
-        nid = "local:" + str(nxt)
-        pr = db(
-            "select current,duration from playback_profile where profile=? and id=?",
-            (active_profile(), nid),
-        )
-        start = (
-            float(pr[0]["current"])
-            if pr and pr[0]["duration"] - pr[0]["current"] > 30
-            else 0
-        )
-        return self.send_json(
-            {
-                "next": {
-                    "id": nid,
-                    "path": str(nxt),
-                    "title": display_title(nxt),
-                    "thumbnail": "/api/thumb?video=" + urllib.parse.quote(str(nxt)),
-                    "start": start,
-                    "media_url": "/api/media?path=" + urllib.parse.quote(str(nxt)),
-                    "subtitle_url": "/api/subtitle?path="
-                    + urllib.parse.quote(str(nxt)),
-                }
-            }
-        )
+            position = None
+        return self.send_json(end_of_video(active_profile(), ident, playlist, position))
 
     def thumbnail(self, url):
         query = up.parse_qs(url.query)

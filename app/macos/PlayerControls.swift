@@ -1,5 +1,98 @@
+import AppKit
 import AVFoundation
 import SwiftUI
+
+@MainActor
+enum PlayerKeyboard {
+    static func handle(_ event: NSEvent, in window: NSWindow, model: CatalogueModel) -> Bool {
+        guard event.type == .keyDown, (event.window ?? NSApp.keyWindow) === window,
+              window.attachedSheet == nil, model.playerVideo != nil,
+              !(window.firstResponder is NSTextView),
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
+
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case " ":
+            if !event.isARepeat { model.playback.togglePlayback() }
+        case "\u{F702}", "\u{F703}":
+            if !event.isARepeat {
+                let offset = event.charactersIgnoringModifiers == "\u{F702}" ? -10.0 : 10.0
+                Task { await model.playback.seek(model.playback.position + offset) }
+            }
+        case "f":
+            if !event.isARepeat && !model.fullScreenTransitioning { model.toggleFullScreen?() }
+        case "\u{1B}":
+            if !event.isARepeat && !model.fullScreenTransitioning {
+                if model.fullScreen { model.toggleFullScreen?() }
+                else { Task { await model.closePlayer() } }
+            }
+        default:
+            return false
+        }
+        return true
+    }
+}
+
+@MainActor
+final class WindowedControlsVisibility: ObservableObject {
+    @Published private(set) var visible = true
+
+    private let idleDelay: Duration
+    private var deadline = ContinuousClock.now
+    private var pointerLocation: CGPoint?
+    private var editing = false
+    private var hideTask: Task<Void, Never>?
+
+    init(idleDelay: Duration = .milliseconds(2500)) {
+        self.idleDelay = idleDelay
+    }
+
+    func reveal() {
+        if !visible { visible = true }
+        deadline = .now + idleDelay
+        guard !editing, hideTask == nil else { return }
+        // Track pointer movement by updating the deadline of a single idle task.
+        hideTask = Task { [weak self] in
+            while let deadline = self?.deadline {
+                do { try await ContinuousClock().sleep(until: deadline) }
+                catch { return }
+                guard let self, !Task.isCancelled else { return }
+                if self.deadline <= .now {
+                    visible = false
+                    hideTask = nil
+                    return
+                }
+            }
+        }
+    }
+
+    func pointerMoved(to location: CGPoint) {
+        guard location != pointerLocation else { return }
+        pointerLocation = location
+        reveal()
+    }
+
+    func pointerExited() {
+        pointerLocation = nil
+    }
+
+    func setEditing(_ editing: Bool) {
+        self.editing = editing
+        if editing { cancelHide() }
+        reveal()
+    }
+
+    func reset() {
+        cancelHide()
+        pointerLocation = nil
+        editing = false
+        if !visible { visible = true }
+    }
+
+    private func cancelHide() {
+        hideTask?.cancel()
+        hideTask = nil
+    }
+}
 
 struct PlayerControls: View {
     @ObservedObject var playback: Playback
@@ -7,6 +100,7 @@ struct PlayerControls: View {
     let fullScreen: Bool
     let back: () -> Void
     let toggleFullScreen: () -> Void
+    let onEditingChanged: (Bool) -> Void
     @State private var scrub: Double?
     @State private var dragging = false
 
@@ -30,7 +124,6 @@ struct PlayerControls: View {
                 iconButton(playback.playing || playback.waiting ? "Mettre en pause" : "Lire",
                            playback.playing || playback.waiting ? "pause.fill" : "play.fill",
                            action: playback.togglePlayback)
-                    .keyboardShortcut(.space, modifiers: [])
                     .disabled(playback.finished || playback.error != nil)
                 iconButton("Avancer de 10 secondes", "goforward.10") { skip(10) }
                     .disabled(playback.seekLimit <= 0 || playback.finished)
@@ -40,7 +133,8 @@ struct PlayerControls: View {
                     .layoutPriority(-1)
                 iconButton(playback.muted ? "Rétablir le son" : "Couper le son",
                            playback.muted || playback.volume == 0 ? "speaker.slash" : "speaker.wave.2", action: playback.toggleMute)
-                Slider(value: Binding(get: { playback.muted ? 0 : playback.volume }, set: playback.setVolume))
+                Slider(value: Binding(get: { playback.muted ? 0 : playback.volume }, set: playback.setVolume),
+                       onEditingChanged: onEditingChanged)
                     .frame(width: 64).accessibilityLabel("Volume")
                 if playback.hasSidecar || !playback.captionTracks.isEmpty || playback.audioTracks.count > 1 {
                     tracks
@@ -105,6 +199,7 @@ struct PlayerControls: View {
 
     private func editPosition(_ editing: Bool) {
         dragging = editing
+        onEditingChanged(editing)
         if !editing, let target = scrub { commitPosition(target) }
     }
 

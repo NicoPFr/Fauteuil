@@ -56,6 +56,12 @@ class DownloadClient:
     def download_status(self, video_id):
         return self._call("download-status", video_id=video_id)
 
+    def warm_playback(self, video_id):
+        return self._call("warm-playback", video_id=video_id)
+
+    def prepared_details(self, video_id):
+        return self._call("prepared-details", timeout=9, video_id=video_id)
+
     def is_active_stage(self, stage):
         return self._call("active-stage", stage=stage)
 

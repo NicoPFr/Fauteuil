@@ -8,13 +8,19 @@ struct CatalogueView: View {
     @State private var genre = ""
     @State private var libraryFilter = ""
     @State private var libraryCategory = ""
+    @State private var seriesFilter = ""
+    @State private var seriesSection: SeriesSection = .all
     @State private var seasons: [String: Int] = [:]
     @State private var subscriptionChannel = ""
     @State private var removal: Video?
     @State private var returnAnchors: [String: String] = [:]
 
+    private enum SeriesSection: String, CaseIterable {
+        case all = "Tout", programmes = "Séries", channels = "Chaînes"
+    }
+
     private var browseKey: String {
-        if let collection = model.collection { return "collection:" + (collection.playlistID ?? collection.title) }
+        if let collection = model.collection { return "collection:" + (collection.playlistID ?? collection.catalogueID ?? collection.title) }
         if let term = model.searchTerm { return "search:" + term }
         return "page:" + model.destination.rawValue
     }
@@ -26,33 +32,46 @@ struct CatalogueView: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let margin: CGFloat = geometry.size.width >= 900 ? 34 : 20
-            let width = min(1500, geometry.size.width - margin * 2)
+            let desktop = geometry.size.width >= 1080
+            let margin: CGFloat = desktop ? 30 : 18
+            let contentWidth = geometry.size.width - (desktop ? 168 : 0)
+            let width = min(1490, max(0, contentWidth - margin * 2))
             Group {
-                if let playing = model.playing {
+                if let playing = model.playerVideo {
                     PlayerScreen(video: playing, model: model, playback: model.playback)
                 } else {
-                    VStack(spacing: 0) {
-                        toolbar(wide: geometry.size.width >= 1100)
-                        ScrollViewReader { scroll in
-                            ScrollView {
-                                VStack(alignment: .leading, spacing: 24) {
-                                    if let status = model.status {
-                                        Text(status).font(.callout).foregroundStyle(CinemaPalette.quiet)
+                    HStack(spacing: 0) {
+                        if desktop { sideNavigation.frame(width: 168) }
+                        VStack(spacing: 0) {
+                            toolbar(wide: desktop)
+                                .zIndex(1)
+                            ZStack(alignment: .topTrailing) {
+                                ScrollViewReader { scroll in
+                                    ScrollView {
+                                        VStack(alignment: .leading, spacing: 24) {
+                                            content(width: width, height: geometry.size.height)
+                                        }
+                                        .id("top")
+                                        .frame(width: width, alignment: .leading)
+                                        .padding(.top, 18).padding(.bottom, 36)
+                                        .frame(maxWidth: .infinity)
+                                        .environment(\.catalogueWidth, width)
                                     }
-                                    content(width: width, height: geometry.size.height)
+                                    .onChange(of: pageKey) { route in
+                                        scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
+                                    }
+                                    .onAppear {
+                                        if let anchor = returnAnchors[pageKey] { scroll.scrollTo(anchor, anchor: .top) }
+                                    }
                                 }
-                                .id("top")
-                                .frame(width: width, alignment: .leading)
-                                .padding(.top, 21).padding(.bottom, 30)
-                                .frame(maxWidth: .infinity)
-                                .environment(\.catalogueWidth, width)
-                            }
-                            .onChange(of: pageKey) { route in
-                                scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
-                            }
-                            .onAppear {
-                                if let anchor = returnAnchors[pageKey] { scroll.scrollTo(anchor, anchor: .top) }
+                                if searchFocused && model.searchTerm == nil &&
+                                    !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                    searchPreview
+                                        .frame(width: desktop ? 338 : nil, alignment: .leading)
+                                        .padding(.horizontal, desktop ? 86 : 16)
+                                        .padding(.top, 4)
+                                        .zIndex(1)
+                                }
                             }
                         }
                     }
@@ -60,8 +79,8 @@ struct CatalogueView: View {
             }
         }
         .background {
-            RadialGradient(colors: [Color(red: 0.123, green: 0.067, blue: 0.104), CinemaPalette.background],
-                           center: .topTrailing, startRadius: 0, endRadius: 820)
+            RadialGradient(colors: [Color(red: 0.078, green: 0.104, blue: 0.158), CinemaPalette.background],
+                           center: .topTrailing, startRadius: 0, endRadius: 880)
         }
         .foregroundStyle(CinemaPalette.light)
         .preferredColorScheme(.dark)
@@ -85,37 +104,64 @@ struct CatalogueView: View {
         }
     }
 
-    private func toolbar(wide: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 14) {
-                Button {
-                    model.navigate(.home)
-                } label: {
-                    HStack(spacing: 7) {
-                        if let icon = NSImage(named: NSImage.Name("Fauteuil")) {
-                            Image(nsImage: icon).resizable().scaledToFit().frame(width: 33, height: 33)
-                        } else {
-                            Image(systemName: "sofa.fill").foregroundStyle(CinemaPalette.copper).frame(width: 27)
-                        }
-                        Text("Fauteuil").font(CinemaPalette.display(24)).tracking(-0.8)
-                    }
-                    .fixedSize()
+    private var brand: some View {
+        Button {
+            go(.home)
+        } label: {
+            HStack(spacing: 7) {
+                if let icon = NSImage(named: NSImage.Name("Fauteuil")) {
+                    Image(nsImage: icon).resizable().scaledToFit().frame(width: 33, height: 33)
+                } else {
+                    Image(systemName: "sofa.fill").foregroundStyle(CinemaPalette.copper).frame(width: 27)
                 }
-                .buttonStyle(.plain)
-                .foregroundStyle(CinemaPalette.light)
-                if wide { primaryNavigation }
+                Text("Fauteuil").font(CinemaPalette.display(23)).tracking(-0.7)
+            }.fixedSize()
+        }.buttonStyle(.plain)
+    }
+
+    private func go(_ destination: Destination) {
+        searchFocused = false
+        if destination == .series { seriesFilter = ""; seriesSection = .all }
+        returnAnchors.removeValue(forKey: "page:" + destination.rawValue)
+        model.navigate(destination)
+    }
+
+    private var sideNavigation: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            brand.padding(.leading, 6).padding(.top, 14).padding(.bottom, 24)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach([Destination.home, .series, .subscriptions]) { navigationButton($0, vertical: true) }
+                    Divider().padding(.vertical, 8)
+                    ForEach([Destination.library, .saved, .offline, .playlists, .history]) { navigationButton($0, vertical: true) }
+                }.padding(.vertical, 1)
+            }
+            Button {
+                settings = true
+            } label: {
+                Label("Réglages", systemImage: "gearshape")
+                    .font(.system(size: 13, weight: .medium))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(9)
+            }.buttonStyle(.plain).foregroundStyle(CinemaPalette.quiet)
+        }
+        .padding(.horizontal, 11).padding(.bottom, 10)
+        .background(CinemaPalette.panel)
+        .overlay(alignment: .trailing) { Rectangle().fill(CinemaPalette.line).frame(width: 1) }
+    }
+
+    private func toolbar(wide: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 12) {
+                if !wide { brand }
                 Spacer(minLength: 0)
-                if wide { searchField.frame(maxWidth: 252) }
+                if wide { searchField.frame(maxWidth: 310) }
                 Menu {
-                    ForEach([Destination.films, .history]) { entry in
-                        Button(entry.rawValue, systemImage: entry.symbol) { model.navigate(entry) }
-                    }
-                    Divider()
+                    Button("Films", systemImage: "film") { go(.films) }
                     Button("Ajouter des vidéos…", systemImage: "plus") { model.importFiles?() }
                     Button("Réglages…", systemImage: "gearshape") { settings = true }
-                } label: { Label("Bibliothèque et réglages", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                } label: { Label("Options", systemImage: "ellipsis.circle").labelStyle(.iconOnly) }
+                    .menuStyle(.borderlessButton).fixedSize()
                 Menu {
                     ForEach(model.profiles?.profiles ?? []) { profile in
                         Button(profile.avatar + " " + profile.name) { Task { await model.selectProfile(profile.id) } }
@@ -124,67 +170,91 @@ struct CatalogueView: View {
                     Button("Gérer les profils et le compte Google…") { settings = true }
                 } label: {
                     Label(model.profiles?.profiles.first { $0.id == model.profiles?.active }?.name ?? "Profil",
-                          systemImage: "person.crop.circle")
-                        .labelStyle(.iconOnly)
-                }
-                .menuStyle(.borderlessButton)
-                .fixedSize()
+                          systemImage: "person.crop.circle").labelStyle(.iconOnly)
+                }.menuStyle(.borderlessButton).fixedSize()
             }
             if !wide {
-                primaryNavigation
+                HStack(spacing: 3) {
+                    ForEach([Destination.home, .series, .subscriptions, .library, .offline]) { navigationButton($0) }
+                    Spacer(minLength: 1)
+                    Menu {
+                        ForEach([Destination.saved, .playlists, .history]) { entry in
+                            Button(entry.rawValue, systemImage: entry.symbol) { go(entry) }
+                        }
+                    } label: { Label("Plus", systemImage: "ellipsis") }
+                        .menuStyle(.borderlessButton).fixedSize()
+                }
                 searchField
             }
         }
-        .padding(.horizontal, wide ? 32 : 16)
-        .padding(.vertical, 11)
-        .background(CinemaPalette.panel.opacity(0.97))
+        .padding(.horizontal, wide ? 27 : 16)
+        .padding(.vertical, wide ? 11 : 8)
+        .background(CinemaPalette.background)
         .overlay(alignment: .bottom) { Rectangle().fill(CinemaPalette.line).frame(height: 1) }
     }
 
-    private var primaryNavigation: some View {
-        ViewThatFits(in: .horizontal) {
-            navigationRow([.home, .library, .series, .offline, .subscriptions, .playlists, .saved])
-            VStack(alignment: .leading, spacing: 2) {
-                navigationRow([.home, .library, .series, .offline])
-                navigationRow([.subscriptions, .playlists, .saved])
+    private func navigationButton(_ entry: Destination, vertical: Bool = false) -> some View {
+        let selected = model.destination == entry && model.searchTerm == nil
+        return Button { go(entry) } label: {
+            HStack(spacing: 8) {
+                if vertical { Image(systemName: entry.symbol).frame(width: 18) }
+                Text(entry.rawValue).lineLimit(1)
             }
-        }
+            .font(.system(size: vertical ? 13 : 12, weight: selected ? .semibold : .medium))
+            .foregroundStyle(selected ? CinemaPalette.light : CinemaPalette.quiet)
+            .padding(.horizontal, vertical ? 9 : 7)
+            .frame(height: vertical ? 37 : 29)
+            .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
+            .background(selected ? CinemaPalette.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func navigationRow(_ entries: [Destination]) -> some View {
-        HStack(spacing: 2) {
-            ForEach(entries) { entry in
-                Button {
-                    returnAnchors.removeValue(forKey: "page:" + entry.rawValue)
-                    model.navigate(entry)
-                } label: {
-                    let selected = model.destination == entry && model.searchTerm == nil
-                    Text(entry.rawValue)
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? CinemaPalette.light : CinemaPalette.quiet)
-                        .fixedSize()
-                        .padding(.horizontal, 10)
-                        .frame(height: 30)
-                        .background(selected ? CinemaPalette.velvet : .clear, in: RoundedRectangle(cornerRadius: 6))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(model.destination == entry && model.searchTerm == nil ? .isSelected : [])
+    private var searchPreview: some View {
+        let matches = model.localSearchMatches(model.query)
+        return VStack(alignment: .leading, spacing: 4) {
+            if !matches.isEmpty {
+                Text("Dans ta médiathèque").font(.caption.weight(.semibold))
+                    .foregroundStyle(CinemaPalette.quiet).padding(8)
             }
+            ForEach(matches.prefix(4)) { video in
+                Button {
+                    searchFocused = false
+                    model.open(video)
+                } label: {
+                    HStack(spacing: 10) {
+                        Cover(api: model.api, path: video.thumbnail).frame(width: 48, height: 28)
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                        Text(video.title).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }.padding(6).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            Button {
+                searchFocused = false
+                model.search()
+            } label: {
+                Label("Chercher sur YouTube", systemImage: "magnifyingglass")
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                    .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+            }.buttonStyle(.plain)
         }
-        .fixedSize(horizontal: true, vertical: false)
+        .padding(7)
+        .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.line) }
+        .shadow(color: .black.opacity(0.55), radius: 12, y: 6)
     }
 
     private var searchField: some View {
         HStack(spacing: 8) {
-            Button(action: model.search) {
+            Button { searchFocused = false; model.search() } label: {
                 Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
             }
             .buttonStyle(.plain).help("Rechercher").accessibilityLabel("Rechercher")
             TextField("Titre ou lien YouTube", text: $model.query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
-                .onSubmit(model.search)
+                .onSubmit { searchFocused = false; model.search() }
                 .accessibilityLabel("Titre ou lien YouTube")
             if !model.query.isEmpty {
                 Button {
@@ -205,18 +275,18 @@ struct CatalogueView: View {
         if let video = model.detail {
             detail(video, width: width)
         } else if let collection = model.collection {
-            collectionView(collection)
+            collectionView(collection, width: width)
         } else if let term = model.searchTerm {
             backButton
             Text("Résultats pour « \(term) »").font(CinemaPalette.display(38))
-            if model.searching { ProgressView("Recherche en cours…") }
+            if model.searching { ProgressView().accessibilityLabel("Recherche en cours") }
             if let notice = model.searchNotice { empty(notice) }
-            let matches = model.library.filter { $0.matchesLibraryFilter(term) }
+            let matches = model.localSearchMatches(term)
             let results = model.unique(matches + model.searchResults)
-            if !model.searching && results.isEmpty { empty("Aucune vidéo trouvée.") }
+            if !model.searching && results.isEmpty && model.searchNotice == nil { empty("Aucune vidéo trouvée.") }
             grid(results)
         } else if model.loading {
-            ProgressView("Ouverture de ta médiathèque…").padding(30)
+            ProgressView().accessibilityLabel("Ouverture de la médiathèque").padding(30)
         } else if model.destination == .home {
             home(width: width, height: height)
         } else {
@@ -225,7 +295,9 @@ struct CatalogueView: View {
     }
 
     private func home(width: CGFloat, height: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: 25) {
+        let resumed = model.resume
+        let nextToResume = resumed.first { !$0.offline }
+        return VStack(alignment: .leading, spacing: 25) {
             if !model.featuredVideos.isEmpty {
                 FeaturedView(model: model, videos: model.featuredVideos, width: width, windowHeight: height)
             } else {
@@ -234,7 +306,20 @@ struct CatalogueView: View {
                     primaryButton("Ajouter des vidéos", icon: "plus") { model.importFiles?() }
                 }.padding(.vertical, 35)
             }
-            rail("Reprendre la lecture", videos: model.resume, resumed: true)
+            rail("Reprendre la lecture", videos: resumed, resumed: true)
+                .task(id: nextToResume?.id) {
+                    if let nextToResume { await model.api.warmPlayback(for: nextToResume) }
+                }
+            if !model.seriesGroups.isEmpty {
+                let groups = model.seriesGroups.sorted { first, second in
+                    let a = first.videos.contains { $0.started || $0.offline }
+                    let b = second.videos.contains { $0.started || $0.offline }
+                    return a == b ? first.title.localizedStandardCompare(second.title) == .orderedAscending : a
+                }
+                Shelf(title: "Tes séries", items: groups, cardWidth: 208, browse: { go(.series) }) { group in
+                    seriesCard(group, anchor: "rail:Tes séries")
+                }.id("rail:Tes séries")
+            }
             rail("Mes abonnements", videos: model.subscriptions)
             rail("Séries suivies", videos: model.followed.compactMap(\.video))
             rail("Ajouts récents", videos: model.recent)
@@ -250,17 +335,35 @@ struct CatalogueView: View {
         Text(model.destination.rawValue).font(CinemaPalette.display(39)).accessibilityAddTraits(.isHeader)
         switch model.destination {
         case .series:
-            let groups = Dictionary(grouping: model.library.filter { $0.seriesId != nil }) { $0.seriesId ?? "" }
-            let ordered = groups.values.sorted { ($0.first?.collection ?? "") < ($1.first?.collection ?? "") }
-            LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(ordered.compactMap(\.first)) { entry in
-                    let episodes = groups[entry.seriesId ?? ""] ?? []
-                    CoverButton(api: model.api, title: entry.collection ?? entry.title, subtitle: "\(episodes.count) épisode(s)", path: entry.thumbnail) {
-                        model.showSeries(entry.collection ?? entry.title, videos: episodes)
-                    }
+            let terms = seriesFilter.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            let filtering = !terms.isEmpty
+            let matches: (CatalogueGroup) -> Bool = { group in
+                let name = group.title + " " + group.videos.compactMap(\.channel).joined(separator: " ")
+                return terms.allSatisfy {
+                    name.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
                 }
             }
-            if !model.followed.isEmpty {
+            let detected = seriesSection == .channels ? [] : model.seriesGroups.filter(matches)
+            let channels = seriesSection == .programmes ? [] : model.channelGroups.filter(matches)
+            Picker("Afficher", selection: $seriesSection) {
+                ForEach(SeriesSection.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            HStack {
+                TextField("Filtrer les séries et les chaînes", text: $seriesFilter)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("Filtrer les séries et les chaînes")
+                if filtering { Button("Effacer") { seriesFilter = "" } }
+            }.frame(maxWidth: 390)
+            if detected.isEmpty && channels.isEmpty && !filtering {
+                empty("Aucun regroupement dans cette vue. Les vidéos connues de Fauteuil sont analysées automatiquement.")
+            } else if detected.isEmpty && channels.isEmpty {
+                empty("Aucune série ou chaîne ne correspond à ce filtre.")
+            }
+            if !detected.isEmpty {
+                sectionHeading("Séries détectées")
+                seriesGrid(detected)
+            }
+            if !filtering && seriesSection == .all && !model.followed.isEmpty {
                 sectionHeading("Séries suivies")
                 ForEach(model.followed) { entry in
                     HStack {
@@ -273,7 +376,11 @@ struct CatalogueView: View {
                     }
                 }
             }
-            SeriesForm(model: model)
+            if !channels.isEmpty {
+                sectionHeading("Par chaîne YouTube")
+                seriesGrid(channels)
+            }
+            if !filtering && seriesSection == .all { SeriesForm(model: model) }
         case .playlists:
             HStack {
                 Button("Importer une playlist…", systemImage: "plus") { settings = true }
@@ -295,7 +402,6 @@ struct CatalogueView: View {
                 Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
                 Button("Compte Google…") { settings = true }
             }
-            if let notice = model.subscriptionNotice, !notice.isEmpty { empty(notice) }
             grid(model.subscriptions.filter { subscriptionChannel.isEmpty || $0.channel == subscriptionChannel })
         case .offline:
             rail("Téléchargements conservés", videos: model.recent.filter { $0.kept == true })
@@ -326,27 +432,54 @@ struct CatalogueView: View {
         }
     }
 
-    private func collectionView(_ collection: CollectionPage) -> some View {
-        VStack(alignment: .leading, spacing: 17) {
-            backButton
-            Text(collection.title).font(CinemaPalette.display(42)).accessibilityAddTraits(.isHeader)
-            if let description = collection.description, !description.isEmpty { Text(description).foregroundStyle(CinemaPalette.quiet) }
-            if let id = collection.playlistID {
-                Button("Actualiser la playlist", systemImage: "arrow.clockwise") { model.showPlaylist(id, refresh: true) }
-                grid(collection.videos)
+    private func seriesGrid(_ groups: [CatalogueGroup]) -> some View {
+        LazyVGrid(columns: columns, spacing: 14) {
+            ForEach(groups) { group in seriesCard(group, anchor: group.id).id(group.id) }
+        }
+    }
+
+    private func seriesCard(_ group: CatalogueGroup, anchor: String) -> some View {
+        CoverButton(api: model.api, title: group.title, subtitle: group.subtitle, path: group.cover) {
+            returnAnchors[browseKey] = anchor
+            model.showSeries(group.title, videos: group.videos, id: group.id)
+        }
+    }
+
+    private func collectionView(_ collection: CollectionPage, width: CGFloat) -> some View {
+        let key = collection.catalogueID ?? collection.videos.first?.seriesId ?? collection.title
+        return Group {
+            if collection.playlistID != nil || collection.catalogueID?.hasPrefix("channel:") == true {
+                VStack(alignment: .leading, spacing: 17) {
+                    backButton
+                    Text(collection.title).font(CinemaPalette.display(42)).accessibilityAddTraits(.isHeader)
+                    if let description = collection.description, !description.isEmpty {
+                        Text(description).foregroundStyle(CinemaPalette.quiet)
+                    }
+                    if let id = collection.playlistID {
+                        Button("Actualiser la playlist", systemImage: "arrow.clockwise") { model.showPlaylist(id, refresh: true) }
+                    }
+                    grid(collection.videos)
+                }
             } else {
-                let key = collection.videos.first?.seriesId ?? collection.title
-                SeasonBrowser(videos: collection.videos, selected: Binding(
+                SeriesExperience(collection: collection, api: model.api, width: width, selectedSeason: Binding(
                     get: { seasons[key] }, set: { seasons[key] = $0 }
-                )) { video in
-                    card(video, resume: false, anchor: "video:" + video.id).id("video:" + video.id)
-                }.id(collection.title)
+                ), preparing: model.preparing, back: model.back,
+                play: { video in model.play(video) }, open: { video in
+                    returnAnchors[browseKey] = "video:" + video.id
+                    model.open(video)
+                }).id(key)
+                if key.hasPrefix("youtube:") {
+                    Button("Actualiser les épisodes", systemImage: "arrow.clockwise") {
+                        Task { await model.refreshEpisodes(force: true, series: key) }
+                    }.disabled(model.refreshingEpisodes)
+                }
             }
         }
     }
 
     private func detail(_ video: Video, width: CGFloat) -> some View {
         let wide = width >= 850
+        let series = model.seriesGroup(for: video)
         let related = model.relatedVideos(for: video)
         return VStack(alignment: .leading, spacing: 24) {
             ZStack(alignment: .bottomLeading) {
@@ -363,7 +496,7 @@ struct CatalogueView: View {
                 if let synopsis = video.description, !synopsis.isEmpty {
                     Text(synopsis).font(.system(size: 15)).lineSpacing(5).foregroundStyle(CinemaPalette.quiet)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                } else if model.loadingDetails { ProgressView("Chargement de la fiche…") }
+                } else if model.loadingDetails { ProgressView().accessibilityLabel("Chargement de la fiche") }
                 else { empty("Aucun synopsis disponible.") }
 
                 if let tags = video.tags, !tags.isEmpty {
@@ -373,7 +506,7 @@ struct CatalogueView: View {
             }
             .frame(maxWidth: 760, alignment: .leading)
             .padding(.horizontal, wide ? 6 : 0)
-            rail(model.collection == nil ? "Dans la même rubrique" : "Dans cette collection", videos: related)
+            rail(series == nil ? "Vidéos associées" : "Autres épisodes de la série", videos: related)
         }
     }
 
@@ -381,6 +514,18 @@ struct CatalogueView: View {
         VStack(alignment: .leading, spacing: 11) {
             Text(video.title).font(CinemaPalette.display(58)).tracking(-1.7)
                 .lineLimit(3).minimumScaleFactor(0.56).accessibilityAddTraits(.isHeader)
+            if let series = model.seriesGroup(for: video) {
+                Button {
+                    model.openSeries(series, from: video)
+                } label: {
+                    Label(series.title, systemImage: "rectangle.stack")
+                        .font(.callout.weight(.semibold)).lineLimit(1)
+                }.buttonStyle(.plain).foregroundStyle(CinemaPalette.copper)
+                    .help("Voir tous les épisodes de la série")
+            }
+            if let episode = video.episodeLabel {
+                Text(episode).font(.caption).foregroundStyle(CinemaPalette.quiet)
+            }
             MetadataLine(video: video)
             if let remaining = video.remainingLabel, let progress = video.progress {
                 HStack(spacing: 10) {
@@ -396,8 +541,7 @@ struct CatalogueView: View {
                 }
             }
             .disabled(model.preparing)
-            if model.preparing { VideoPreparation(percentage: model.percentage) }
-            if let notice = video.notice, !notice.isEmpty { empty(notice).lineLimit(2) }
+            if model.offlineDownloadID == video.id { OfflineDownloadProgress(percentage: model.percentage) }
         }
     }
 
@@ -439,15 +583,23 @@ struct CatalogueView: View {
     private func rail(_ title: String, videos: [Video], resumed: Bool = false) -> some View {
         let anchor = "rail:" + title
         return Shelf(title: title, items: model.unique(videos), cardWidth: resumed ? 190 : 208) { video in
-            card(video, resume: resumed, anchor: anchor)
+            if resumed {
+                ResumeShelfTile(video: video, api: model.api, play: {
+                    returnAnchors[browseKey] = anchor
+                    model.play(video)
+                }, open: {
+                    returnAnchors[browseKey] = anchor
+                    model.open(video)
+                })
+                .onHover { model.anticipatePlayback(video, hovered: $0) }
                 .contextMenu {
-                    if resumed {
-                        Button("Reprendre", systemImage: "play.fill") { model.play(video) }
-                        Button("Masquer de Reprendre la lecture") {
-                            Task { await model.command("api/playback/resume", body: ["id": video.sourceId ?? video.id, "hidden": true]) }
-                        }
+                    Button("Masquer de Reprendre la lecture") {
+                        Task { await model.command("api/playback/resume", body: ["id": video.sourceId ?? video.id, "hidden": true]) }
                     }
                 }
+            } else {
+                card(video, resume: false, anchor: anchor)
+            }
         }.id(anchor)
     }
 
@@ -469,6 +621,7 @@ struct CatalogueView: View {
             if model.detail == nil { returnAnchors[browseKey] = anchor }
             model.open(video)
         }
+        .onHover { model.anticipatePlayback(video, hovered: $0) }
     }
 
     private func empty(_ text: String) -> some View { Text(text).foregroundStyle(CinemaPalette.quiet) }

@@ -59,7 +59,9 @@ struct SettingsView: View {
                 Section("Compte Google") {
                     if let connection = model.google {
                         Text(connection.connected ? "Compte connecté" : "Compte déconnecté")
-                        if !connection.message.isEmpty { Text(connection.message).font(.caption) }
+                        if !connection.message.isEmpty && (!connection.configured || connection.status == "error") {
+                            Text(connection.message).font(.caption)
+                        }
                         if !connection.configured {
                             Button("Ouvrir la configuration Google Cloud…") {
                                 Task { await model.command("api/google/setup", refresh: false) }
@@ -184,7 +186,8 @@ struct SeriesForm: View {
                         if model.failure == nil { title = ""; channel = "" }
                     }
                 }.disabled(title.isEmpty || channel.isEmpty)
-                Button("Vérifier les nouveaux épisodes") { Task { await model.command("api/series/check") } }
+                Button("Actualiser les épisodes suivis") { Task { await model.refreshEpisodes(force: true) } }
+                    .disabled(model.refreshingEpisodes)
             }
         }.frame(maxWidth: 450)
     }
@@ -195,92 +198,166 @@ struct PlayerScreen: View {
     @ObservedObject var model: CatalogueModel
     @ObservedObject var playback: Playback
 
-    @State private var controlsHovered = false
+    @State private var fullScreenControlsHovered = false
+    @StateObject private var windowedControls = WindowedControlsVisibility()
+
+    private var playbackActive: Bool { playback.playing || playback.waiting }
+    private var opening: Bool { model.openingVideo != nil || (playback.waiting && !playback.hasStarted) }
+
+    private var controlsVisible: Bool {
+        model.fullScreen ? fullScreenControlsHovered : windowedControls.visible || !playbackActive
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                NativeVideoView(player: playback.player)
-                if let subtitle = playback.subtitle {
-                    VStack {
-                        Spacer()
-                        Text(subtitle).multilineTextAlignment(.center).font(.title3.weight(.semibold))
-                            .padding(8).background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 4))
-                            .padding(.bottom, model.fullScreen && controlsHovered ? 85 : 25)
-                    }.allowsHitTesting(false)
-                }
-                if let error = playback.error {
-                    VStack(spacing: 14) {
-                        Text(error).multilineTextAlignment(.center)
-                        Button("Revenir à la fiche") { Task { await model.closePlayer() } }
+        ZStack {
+            Color.black
+            NativeVideoView(player: playback.player)
+            if opening {
+                ArtworkBackdrop(api: model.api, artwork: video.thumbnail, wide: false)
+                Color.black.opacity(0.5).allowsHitTesting(false)
+                ProgressView().controlSize(.large).accessibilityLabel("Ouverture de la vidéo")
+                Color.clear.overlay(alignment: .topLeading) {
+                    Button { Task { await model.closePlayer() } } label: {
+                        Image(systemName: "chevron.left").frame(width: 36, height: 36)
                     }
-                    .padding(24)
-                    .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 12))
-                } else if playback.finished {
-                    endScreen
-                        .padding(20)
-                } else if playback.waiting {
-                    ProgressView().controlSize(.large).allowsHitTesting(false).accessibilityLabel("Mise en mémoire tampon")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Revenir à la fiche")
+                    .padding(16)
                 }
-                if model.fullScreen && !playback.finished && playback.error == nil {
-                    VStack {
-                        Spacer()
-                        controls
-                            .opacity(controlsHovered ? 1 : 0)
-                            .allowsHitTesting(controlsHovered)
-                            .accessibilityHidden(!controlsHovered)
-                            .frame(height: controlsHovered ? nil : 24, alignment: .bottom)
-                            .clipped()
-                            .background(.black.opacity(0.001))
-                            .contentShape(Rectangle())
-                            .onHover { controlsHovered = $0 }
-                    }
-                    .frame(maxWidth: .infinity)
-                }
+            } else {
+                playbackFeedback
             }
-            if !model.fullScreen && !playback.finished && playback.error == nil { controls }
         }
-        .onChange(of: model.fullScreen) { _ in controlsHovered = false }
-        .onExitCommand {
-            if model.fullScreen { model.toggleFullScreen?() }
-            else { Task { await model.closePlayer() } }
+        .overlay(alignment: .bottom) {
+            if !opening && !playback.finished && playback.error == nil {
+                controls
+                    .opacity(controlsVisible ? 1 : 0)
+                    .allowsHitTesting(controlsVisible)
+                    .accessibilityHidden(!controlsVisible)
+                    .modifier(PlayerControlsHover(fullScreen: model.fullScreen, visible: controlsVisible,
+                                                  onHover: { fullScreenControlsHovered = $0 }))
+                    .animation(model.fullScreen ? nil : .easeOut(duration: 0.2), value: controlsVisible)
+            }
+        }
+        .contentShape(Rectangle())
+        .onContinuousHover { phase in
+            guard !model.fullScreen else { return }
+            switch phase {
+            case .active(let location):
+                if playbackActive { windowedControls.pointerMoved(to: location) }
+            case .ended:
+                windowedControls.pointerExited()
+            }
+        }
+        .onAppear {
+            if playbackActive && !model.fullScreen { windowedControls.reveal() }
+        }
+        .onChange(of: playbackActive) { active in
+            if active && !model.fullScreen { windowedControls.reveal() }
+        }
+        .onChange(of: model.fullScreen) { fullScreen in
+            fullScreenControlsHovered = false
+            windowedControls.reset()
+            if !fullScreen && playbackActive { windowedControls.reveal() }
+        }
+        .onDisappear { windowedControls.reset() }
+    }
+
+    @ViewBuilder private var playbackFeedback: some View {
+        if let subtitle = playback.subtitle {
+            VStack {
+                Spacer()
+                Text(subtitle).multilineTextAlignment(.center).font(.title3.weight(.semibold))
+                    .padding(8).background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 4))
+                    .padding(.bottom, controlsVisible && !playback.finished && playback.error == nil ? 85 : 25)
+            }.allowsHitTesting(false)
+        }
+        if let error = playback.error {
+            VStack(spacing: 14) {
+                Text(error).multilineTextAlignment(.center)
+                Button("Revenir à la fiche") { Task { await model.closePlayer() } }
+            }
+            .padding(24)
+            .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 12))
+        } else if playback.finished {
+            ZStack(alignment: .bottomTrailing) {
+                LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+                endScreen.padding(20)
+            }
+        } else if playback.waiting {
+            ProgressView().controlSize(.large).allowsHitTesting(false).accessibilityLabel("Mise en mémoire tampon")
         }
     }
 
     private var controls: some View {
         PlayerControls(playback: playback, title: video.title, fullScreen: model.fullScreen,
-                       back: { Task { await model.closePlayer() } }, toggleFullScreen: { model.toggleFullScreen?() })
+                       back: { Task { await model.closePlayer() } }, toggleFullScreen: { model.toggleFullScreen?() },
+                       onEditingChanged: { editing in
+                           if !model.fullScreen { windowedControls.setEditing(editing) }
+                       })
     }
 
     private var endScreen: some View {
+        ViewThatFits(in: .vertical) {
+            endContent.fixedSize(horizontal: false, vertical: true)
+            ScrollView { endContent }
+        }
+        .frame(maxWidth: 370, alignment: .leading)
+        .padding(18)
+        .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 15))
+        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(CinemaPalette.line) }
+    }
+
+    private var endContent: some View {
         VStack(alignment: .leading, spacing: 13) {
             if let next = playback.next {
                 Cover(api: model.api, path: next.thumbnail)
-                    .frame(height: 140)
+                    .frame(height: 108)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
                 Text("Épisode suivant")
                     .font(.system(size: 10, weight: .bold)).tracking(2)
                     .textCase(.uppercase).foregroundStyle(CinemaPalette.copper)
-                Text(next.title).font(CinemaPalette.display(33)).lineLimit(2)
+                Text(next.title).font(CinemaPalette.display(29)).lineLimit(2)
+                if let episode = next.episodeLabel {
+                    Text(episode).font(.caption.weight(.medium)).foregroundStyle(CinemaPalette.quiet)
+                }
                 if let seconds = playback.countdown {
-                    ProgressView("Lecture dans \(seconds) s", value: Double(15 - seconds), total: 15)
+                    ProgressView("Lecture dans \(seconds) s", value: Double(Playback.autoplayDelay - seconds),
+                                 total: Double(Playback.autoplayDelay))
                         .font(.callout).monospacedDigit()
                 }
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 8) { endActions(next) }.fixedSize(horizontal: true, vertical: false)
                     VStack(alignment: .leading, spacing: 8) { endActions(next) }
                 }
-            } else {
+            } else if playback.recommendations.isEmpty {
                 Text("Fin de la lecture").font(CinemaPalette.display(33))
             }
-            Button("Revenir à la fiche") { Task { await model.closePlayer() } }
-                .buttonStyle(.plain).foregroundStyle(CinemaPalette.quiet)
+            if !playback.recommendations.isEmpty {
+                Text("À regarder ensuite").font(.headline)
+                ForEach(playback.recommendations) { suggestion in
+                    Button { playback.onNext?(suggestion) } label: {
+                        HStack(spacing: 9) {
+                            Cover(api: model.api, path: suggestion.thumbnail)
+                                .frame(width: 68, height: 38)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                            Text(suggestion.title).lineLimit(2)
+                            Spacer(minLength: 0)
+                            Image(systemName: "play.fill").font(.caption)
+                        }
+                        .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                }
+            }
+            HStack(spacing: 16) {
+                Button("Revoir") {
+                    playback.stopAutoplay()
+                    model.play(video, from: 0, playlist: model.collection?.playlistID, fromEnd: true)
+                }
+                Button("Revenir à la fiche") { Task { await model.closePlayer() } }
+            }.buttonStyle(.plain).foregroundStyle(CinemaPalette.quiet)
         }
-        .frame(maxWidth: 424, alignment: .leading)
-        .padding(18)
-        .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 15))
-        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(CinemaPalette.line) }
     }
 
     @ViewBuilder private func endActions(_ next: Video) -> some View {
@@ -288,6 +365,25 @@ struct PlayerScreen: View {
         if playback.countdown != nil {
             Button("Annuler le décompte", action: playback.stopAutoplay)
                 .buttonStyle(CinemaButtonStyle(prominent: false))
+        }
+    }
+}
+
+private struct PlayerControlsHover: ViewModifier {
+    let fullScreen: Bool
+    let visible: Bool
+    let onHover: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if fullScreen {
+            content
+                .frame(height: visible ? nil : 24, alignment: .bottom)
+                .clipped()
+                .background(.black.opacity(0.001))
+                .contentShape(Rectangle())
+                .onHover(perform: onHover)
+        } else {
+            content
         }
     }
 }

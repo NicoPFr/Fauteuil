@@ -10,7 +10,7 @@ struct FeaturedView: View {
 
     private var wide: Bool { width >= 875 }
     private var height: CGFloat {
-        if wide { return min(500, max(340, windowHeight * 0.48)) }
+        if wide { return min(445, max(325, windowHeight * 0.44)) }
         return min(402, max(305, width * 0.65))
     }
 
@@ -43,7 +43,6 @@ struct FeaturedView: View {
                         Button { model.open(video) } label: { Label("Voir la fiche", systemImage: "info.circle") }
                             .buttonStyle(CinemaButtonStyle(prominent: false))
                     }
-                    if model.preparing && model.detail == nil { VideoPreparation(percentage: model.percentage) }
                 }
                 .frame(maxWidth: wide ? width * 0.57 : .infinity, alignment: .leading)
                 .padding(wide ? 35 : 20)
@@ -58,6 +57,7 @@ struct FeaturedView: View {
             .frame(height: height)
             .clipShape(RoundedRectangle(cornerRadius: 15))
             .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false) }
+            .task(id: video.id) { await model.api.warmPlayback(for: video) }
         }
     }
 
@@ -153,13 +153,14 @@ struct PlaybackMeter: View {
     }
 }
 
-struct VideoPreparation: View {
+struct OfflineDownloadProgress: View {
     let percentage: Double?
     var body: some View {
         Group {
             if let percentage, percentage.isFinite {
-                ProgressView("Téléchargement · \(Int(percentage)) %", value: percentage, total: 100)
-            } else { ProgressView("Préparation de la vidéo…").controlSize(.small) }
+                ProgressView(value: percentage, total: 100) { Text("\(Int(percentage)) %") }
+                    .accessibilityLabel("Téléchargement hors ligne")
+            } else { ProgressView().controlSize(.small).accessibilityLabel("Téléchargement hors ligne") }
         }
         .frame(maxWidth: 250)
         .accessibilityElement(children: .combine)

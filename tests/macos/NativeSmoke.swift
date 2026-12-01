@@ -10,8 +10,9 @@ struct NativeSmoke {
         app.setActivationPolicy(.prohibited)
         Task {
             do {
+                try await testWindowedControls()
                 try await run()
-                print("PASS: native catalogue, search, JavaScript-free window, AVKit playback, return and saved position")
+                print("PASS: native catalogue, search, AVKit playback, keyboard controls, return and saved position")
                 exit(0)
             } catch {
                 FileHandle.standardError.write(Data(("FAIL: " + String(describing: error) + "\n").utf8))
@@ -25,6 +26,11 @@ struct NativeSmoke {
         if !condition() { throw CatalogueAPI.Failure(text: reason) }
     }
 
+    private static func videoSurface(in view: NSView) -> VideoSurface? {
+        if let surface = view as? VideoSurface { return surface }
+        return view.subviews.lazy.compactMap { videoSurface(in: $0) }.first
+    }
+
     private static func until(_ description: String, _ check: () -> Bool) async throws {
         let clock = ContinuousClock()
         let deadline = clock.now + .seconds(12)
@@ -32,6 +38,25 @@ struct NativeSmoke {
             try require(clock.now < deadline, description)
             try await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private static func testWindowedControls() async throws {
+        let visibility = WindowedControlsVisibility(idleDelay: .milliseconds(150))
+        let overControls = CGPoint(x: 220, y: 318)
+        visibility.reveal()
+        visibility.pointerMoved(to: overControls)
+        try await until("Le curseur immobile au-dessus de la barre garde les commandes visibles.") {
+            !visibility.visible
+        }
+        visibility.pointerMoved(to: overControls)
+        try require(!visibility.visible, "Un survol répété à la même position réaffiche les commandes.")
+        visibility.pointerMoved(to: CGPoint(x: 225, y: 318))
+        try require(visibility.visible, "Bouger le curseur ne réaffiche pas les commandes.")
+        visibility.setEditing(true)
+        try await Task.sleep(for: .milliseconds(350))
+        try require(visibility.visible, "Les commandes disparaissent pendant le réglage d’un curseur.")
+        visibility.setEditing(false)
+        try await until("Les commandes restent visibles après le réglage.") { !visibility.visible }
     }
 
     private static func run() async throws {
@@ -44,21 +69,37 @@ struct NativeSmoke {
         let model = CatalogueModel(api: api)
         let view = NSHostingView(rootView: CatalogueView(model: model))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 760),
-                              styleMask: [.titled], backing: .buffered, defer: true)
+                              styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = view
+        func key(_ text: String, code: UInt16 = 0, modifiers: NSEvent.ModifierFlags = [], repeatKey: Bool = false) -> Bool {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers,
+                timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: text, charactersIgnoringModifiers: text, isARepeat: repeatKey, keyCode: code)
+            else { return false }
+            return PlayerKeyboard.handle(event, in: window, model: model)
+        }
         // Keep the test window off screen. The same hosting view is built by the installed application.
         window.layoutIfNeeded()
         await model.reload()
-        try require(model.library.count == 2, "La bibliothèque de test doit contenir les deux épisodes.")
-        try require(model.featuredVideos.count == 2, "Les deux épisodes doivent pouvoir être mis à l’affiche.")
+        try require(model.library.count == 3, "La bibliothèque de test doit contenir les trois vidéos.")
+        try require(model.featuredVideos.count == 3, "Les vidéos doivent pouvoir être mises à l’affiche.")
         let local = model.library.filter(LibraryScope.downloaded.includes)
-        try require(local.count == 2, "La bibliothèque doit retrouver les deux vidéos locales.")
+        try require(local.count == 3, "La bibliothèque doit retrouver les trois vidéos locales.")
         try require(LibraryOrder.title.sort(local).first?.title == "Épisode 01", "Le tri doit suivre l’ordre des épisodes.")
-        try require(local.allSatisfy { $0.matchesLibraryFilter("serie + demo") }, "Le filtre doit accepter le nom de série sans accents.")
+        try require(local.filter { $0.matchesLibraryFilter("serie + demo") }.count == 2,
+                    "Le filtre doit accepter le nom de série sans accents.")
         guard let video = model.library.first(where: { $0.id.hasSuffix("/Épisode 1.mp4") }) else {
             throw CatalogueAPI.Failure(text: "Premier épisode introuvable.")
         }
         model.open(video)
+        guard let linkedSeries = model.seriesGroup(for: video) else {
+            throw CatalogueAPI.Failure(text: "La fiche ne peut pas retrouver sa série.")
+        }
+        model.openSeries(linkedSeries, from: video)
+        try require(model.detail == nil && model.collection?.catalogueID == linkedSeries.id,
+                    "Le lien de la fiche doit ouvrir la série.")
+        model.back()
+        try require(model.detail?.id == video.id, "Le retour depuis la série doit retrouver sa fiche.")
         try await until("La fiche n’a pas été chargée.") { !model.loadingDetails }
         try require(model.detail?.id == video.id && model.detail?.description?.isEmpty == false, "La fiche ne conserve pas les métadonnées.")
         try require(model.playing == nil, "Ouvrir une fiche a lancé la lecture.")
@@ -82,18 +123,62 @@ struct NativeSmoke {
         model.open(video)
         try await until("La fiche n’a pas été rechargée après la recherche.") { !model.loadingDetails }
         model.play(video, from: 7)
+        try require(model.playerVideo?.id == video.id && model.openingVideo?.id == video.id,
+                    "Le clic doit ouvrir le lecteur avant que la source HTTP soit disponible.")
         try await until("AVKit n’a pas lu le fichier HTTP local à la position demandée.") {
             model.playback.player.currentTime().seconds > 7.1 || model.failure != nil || model.playback.error != nil
         }
         try require(model.failure == nil && model.playback.error == nil && model.playing?.id == video.id,
                     model.failure ?? model.playback.error ?? "La vidéo n’est pas ouverte.")
+        try require(model.openingVideo == nil && model.playback.hasStarted,
+                    "La vignette d’attente doit disparaître au début de la lecture.")
         try await until("Le fichier de sous-titres n’est pas disponible.") { model.playback.hasSidecar }
         model.playback.toggleSubtitles()
         try require(model.playback.subtitle == "Sous-titre de test.", "Le lecteur ne synchronise pas les sous-titres.")
-        let surface = NativeVideoView.makePlayerView(player: model.playback.player)
-        try require(surface.controlsStyle == .none, "Le lecteur affiche une deuxième couche de commandes AVKit.")
-        model.playback.togglePlayback()
+        try await until("La surface vidéo n’est pas montée dans la fenêtre.") {
+            window.layoutIfNeeded()
+            return videoSurface(in: view) != nil
+        }
+        let surface = videoSurface(in: view)
+        let item = model.playback.player.currentItem
+        let positionBeforeResizing = model.playback.player.currentTime().seconds
+        for fullScreen in [true, false, true, false, true, false] {
+            model.fullScreenTransitioning = true
+            window.setContentSize(fullScreen ? NSSize(width: 1280, height: 760) : NSSize(width: 520, height: 360))
+            model.fullScreen = fullScreen
+            model.fullScreenTransitioning = false
+            window.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(100))
+            try require(videoSurface(in: view) === surface && surface?.videoLayer.player === model.playback.player,
+                        "Le passage entre les formats recrée la surface vidéo.")
+            try require(model.playback.player.currentItem === item, "Le redimensionnement a remplacé la vidéo.")
+        }
+        try await until("La vidéo n’avance plus après les changements de format.") {
+            model.playback.player.currentTime().seconds > positionBeforeResizing + 0.3
+        }
+        try require(model.playback.error == nil, "La lecture a échoué pendant le redimensionnement.")
+        try require(!key("c", modifiers: .command) && !key("v", modifiers: .command)
+                    && !key("f", modifiers: .command),
+                    "Les commandes d’édition doivent rester dans la chaîne des raccourcis macOS.")
+        var fullScreenRequests = 0
+        model.toggleFullScreen = { fullScreenRequests += 1 }
+        try require(key("f") && key("f", repeatKey: true) && fullScreenRequests == 1,
+                    "Plein écran doit répondre une seule fois à une touche maintenue.")
+        model.fullScreen = true
+        try require(key("\u{1B}", code: 53) && fullScreenRequests == 2 && model.playing?.id == video.id,
+                    "Échap doit sortir du plein écran en gardant la vidéo ouverte.")
+        model.fullScreen = false
+        try require(key(" ", code: 49), "Espace doit être interceptée par la fenêtre du lecteur.")
         try await until("La commande de pause est restée sans effet.") { !model.playback.playing }
+        let pausedAt = model.playback.position
+        try require(key("\u{F703}", code: 124), "La flèche droite doit être interceptée.")
+        try await until("La flèche droite n’avance pas de dix secondes.") {
+            abs(model.playback.position - (pausedAt + 10)) < 0.7
+        }
+        try require(key("\u{F702}", code: 123), "La flèche gauche doit être interceptée.")
+        try await until("La flèche gauche ne recule pas de dix secondes.") {
+            abs(model.playback.position - pausedAt) < 0.7
+        }
         await model.playback.seek(12)
         try require(abs(model.playback.position - 12) < 1.5, "La barre de lecture ne permet pas de changer de position.")
         model.playback.setVolume(0.35)
@@ -103,16 +188,42 @@ struct NativeSmoke {
         let playerView = NSHostingView(rootView: NativeVideoView(player: model.playback.player))
         playerView.frame = NSRect(x: 0, y: 0, width: 960, height: 540)
         playerView.layoutSubtreeIfNeeded()
-        await model.closePlayer()
+        try require(key("\u{1B}", code: 53), "Échap doit fermer le lecteur en mode fenêtre.")
+        try await until("Quitter le lecteur au clavier doit revenir à la fiche.") {
+            model.playing == nil && !model.loading
+        }
         try require(model.playing == nil && model.detail?.id == video.id, "Quitter le lecteur doit revenir à la fiche.")
         let refreshed: Video = try await api.get("api/details", query: ["id": video.id])
         try require((refreshed.progress?.current ?? 0) >= 11, "La position AVKit n’a pas été enregistrée.")
-        model.play(video, from: 43)
+        try require(model.localSearchMatches("serie + demo").count == 2, "La recherche instantanée doit retrouver les deux épisodes.")
+        try require(Video.suggestedEpisode(in: model.library)?.id == video.id, "La fiche de série doit reprendre l’épisode en cours.")
+        model.play(video, from: 45.2)
         try await until("Le lecteur ne signale pas la fin de la vidéo.") { model.playback.finished }
-        try await until("Le lecteur ne propose pas l’épisode suivant.") { model.playback.countdown != nil }
+        try await until("Le lecteur ne propose pas l’épisode suivant.") {
+            model.playback.next?.id == next.next?.id && model.playback.countdown != nil
+        }
         model.playback.stopAutoplay()
         await model.closePlayer()
         try require(model.library.first { $0.id == video.id }?.finishedAt != nil, "La fin de lecture n’a pas été enregistrée.")
+        try require(Video.suggestedEpisode(in: model.library)?.id == next.next?.id,
+                    "La série doit proposer l’épisode suivant après la fin de lecture.")
+        guard let second = next.next else { throw CatalogueAPI.Failure(text: "Second épisode introuvable.") }
+        model.play(video, from: 45.2)
+        try await until("Le compte à rebours de cinq secondes n’a pas démarré.") {
+            model.playback.countdown == 5
+        }
+        try await Task.sleep(for: .seconds(4))
+        try require(model.playing?.id == video.id, "Le lecteur a enchaîné avant la fin du compte à rebours.")
+        try await until("Le second épisode ne s’enchaîne pas automatiquement.") {
+            model.playing?.id == second.id && model.playback.hasStarted
+        }
+        model.play(second, from: 45.2)
+        try await until("Le lecteur ne recommande aucun autre titre après le dernier épisode.") {
+            model.playback.recommendations.contains { $0.title == "Un autre film" }
+        }
+        try require(model.playing?.id == second.id && model.playback.countdown == nil,
+                    "La fin de série doit laisser le choix dans le lecteur.")
+        await model.closePlayer()
         for width in [480.0, 800, 1280] {
             view.frame.size.width = width
             view.layoutSubtreeIfNeeded()

@@ -10,7 +10,7 @@ from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
 from fauteuil.youtube.links import youtube_link
 
 
-def search_titles(profile, query):
+def search_titles(profile, query, *, prepared=None):
     raw_query = " ".join(query.split())
     q = raw_query[:200]
     if not q:
@@ -19,7 +19,7 @@ def search_titles(profile, query):
     if link_error:
         return {"error": link_error}
     if video_id:
-        details = title_details(profile, video_id, prefer_local_id=True)
+        details = title_details(profile, video_id, prefer_local_id=True, prepared=prepared)
         if details.get("error"):
             return details
         duration = details.get("duration", 0)
@@ -80,6 +80,8 @@ def search_titles(profile, query):
                 "thumbnail": thumbnail
                 or f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
                 "channel": entry.get("channel") or entry.get("uploader") or "YouTube",
+                "channel_id": entry.get("channel_id") or "",
+                "published_at": entry.get("upload_date") or "",
                 **youtube_metadata(
                     categories=entry.get("categories"), tags=entry.get("tags")
                 ),
