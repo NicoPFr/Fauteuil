@@ -176,6 +176,9 @@ class SubscriptionsTest(GatewayTestCase):
         self.assertEqual(library["abcdefghijk"]["youtube_watched_at"], 120)
         self.assertEqual(library["abcdefghijk"]["finished_at"], 50)
         self.assertIsNone(library["otherVideo1"]["finished_at"])
+        fiche = self.request("/api/details?id=abcdefghijk&preview=1")
+        self.assertEqual(fiche["youtube_watched_at"], 120)
+        self.assertEqual(fiche["finished_at"], 50)
 
         self.assertIn("error", load({"invalid": 125})[1])
         self.assertEqual(len(db("select id from youtube_watch_history")), 2)

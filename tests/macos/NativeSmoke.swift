@@ -123,6 +123,29 @@ struct NativeSmoke {
                     "Le catalogue ne doit pas mélanger différentes chaînes qui portent le même nom.")
     }
 
+    private static func verifyViewingStatePropagation() throws {
+        func video(_ properties: [String: Any]) throws -> Video {
+            let item = properties.merging(["title": "Titre"]) { current, _ in current }
+            return try JSONDecoder().decode(Video.self, from: JSONSerialization.data(withJSONObject: item))
+        }
+
+        let model = CatalogueModel(api: CatalogueAPI(origin: URL(string: "http://127.0.0.1:8765")!, token: ""))
+        let remote = try video(["id": "abcdefghijk"])
+        let earlier = try video(["id": "abcdefghijk", "youtubeWatchedAt": 200])
+        let offline = try video(["id": "local:/film.mp4", "sourceId": "abcdefghijk", "local": true,
+                                 "progress": ["current": 70, "duration": 120, "updated": 100]])
+        model.library = [offline, earlier]
+        try require(model.indexedViewingState(for: remote).viewingState == .watched,
+                    "Une vignette issue du flux doit afficher l’état enregistré dans la bibliothèque.")
+        try require(model.resume.isEmpty, "Un visionnage YouTube plus récent prime sur une ancienne reprise.")
+        let reprise = try video(["id": "local:/film.mp4", "sourceId": "abcdefghijk", "local": true,
+                                  "progress": ["current": 75, "duration": 120, "updated": 300]])
+        model.library = [earlier, reprise]
+        try require(model.indexedViewingState(for: remote).viewingState == .inProgress,
+                    "Une reprise locale plus récente doit remonter sur la fiche YouTube correspondante.")
+        try require(model.resume.count == 1, "Les copies offline ne doivent pas dupliquer une reprise.")
+    }
+
     private static func run() async throws {
         let args = CommandLine.arguments
         let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
@@ -147,6 +170,7 @@ struct NativeSmoke {
         await model.reload()
         try verifySubscriptionCatalogue()
         try verifyYouTubeTakeout()
+        try verifyViewingStatePropagation()
         try require(model.library.count == 3, "La bibliothèque de test doit contenir les trois vidéos.")
         try require(model.featuredVideos.count == 3, "Les vidéos doivent pouvoir être mises à l’affiche.")
         let local = model.library.filter(LibraryScope.downloaded.includes)

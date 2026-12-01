@@ -92,6 +92,18 @@ private struct ShelfOffset: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
+struct ViewingBadge: View {
+    let state: VideoViewingState
+
+    var body: some View {
+        Label(state.title, systemImage: state.symbol)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background(Color.black.opacity(0.82), in: Capsule())
+            .foregroundStyle(CinemaPalette.light)
+    }
+}
+
 struct CoverButton: View {
     let api: CatalogueAPI
     let title: String
@@ -99,6 +111,7 @@ struct CoverButton: View {
     let path: String?
     var progress: Video.Progress?
     var duration: String?
+    var viewingState: VideoViewingState?
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.libraryList) private var list
@@ -114,6 +127,7 @@ struct CoverButton: View {
                         if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(CinemaPalette.quiet).lineLimit(1) }
                     }
                     Spacer(minLength: 8)
+                    if let viewingState { ViewingBadge(state: viewingState).fixedSize() }
                     if let duration { Text(duration).font(.caption).foregroundStyle(CinemaPalette.quiet) }
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(CinemaPalette.quiet)
                 }
@@ -124,6 +138,9 @@ struct CoverButton: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Cover(api: api, path: path)
                         .aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay(alignment: .topLeading) {
+                            if let viewingState { ViewingBadge(state: viewingState).padding(7).allowsHitTesting(false) }
+                        }
                         .overlay(alignment: .bottomTrailing) {
                             if let duration {
                                 Text(duration).font(.caption2.weight(.semibold))

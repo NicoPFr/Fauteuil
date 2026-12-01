@@ -63,7 +63,13 @@ final class CatalogueModel: ObservableObject {
     @Published var query = ""
     @Published var searchTerm: String?
     @Published var searchResults: [Video] = []
-    @Published var library: [Video] = []
+    @Published var library: [Video] = [] {
+        didSet {
+            let records = library.filter { $0.progress != nil || $0.lastWatchedAt > 0 }
+            viewingIndex = Dictionary(records.map { ($0.sourceId ?? $0.id, $0) },
+                uniquingKeysWith: { $0.withViewingHistory(from: $1) })
+        }
+    }
     @Published var subscriptions: [Video] = []
     @Published private(set) var subscriptionChannels: [SubscriptionChannel] = []
     @Published var trends: [Video] = []
@@ -103,6 +109,7 @@ final class CatalogueModel: ObservableObject {
     @Published var focusSearch = UUID()
     var importFiles: (() -> Void)?
     var toggleFullScreen: (() -> Void)?
+    private var viewingIndex: [String: Video] = [:]
     private var detailTask: Task<Void, Never>?
     private var recommendationTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
@@ -130,7 +137,9 @@ final class CatalogueModel: ObservableObject {
     }
 
     var resume: [Video] {
-        unique(library.filter { $0.started && $0.resumeHidden != true }
+        unique(library.lazy
+            .map { self.indexedViewingState(for: $0) }
+            .filter { $0.viewingState == .inProgress && $0.resumeHidden != true }
             .sorted { ($0.progress?.updated ?? 0) > ($1.progress?.updated ?? 0) })
     }
 
@@ -206,7 +215,12 @@ final class CatalogueModel: ObservableObject {
         video.sourceId = video.sourceId ?? indexed.sourceId
         video.seriesPosition = video.seriesPosition ?? indexed.seriesPosition
         if video.theme?.isEmpty != false { video.theme = indexed.theme }
-        return video
+        return indexedViewingState(for: video.withViewingHistory(from: indexed))
+    }
+
+    func indexedViewingState(for video: Video) -> Video {
+        guard let indexed = viewingIndex[video.sourceId ?? video.id] else { return video }
+        return video.withViewingHistory(from: indexed)
     }
 
     private func reloadIndexedVideos() async {

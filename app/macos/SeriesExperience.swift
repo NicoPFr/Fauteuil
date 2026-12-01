@@ -36,11 +36,12 @@ struct SeriesExperience: View {
     let width: CGFloat
     @Binding var selectedSeason: Int?
     let preparing: Bool
+    let viewingState: (Video) -> Video
     let back: () -> Void
     let play: (Video) -> Void
     let open: (Video) -> Void
 
-    private var episodes: [Video] { collection.videos.sorted(by: Video.episodeOrder) }
+    private var episodes: [Video] { collection.videos.map(viewingState).sorted(by: Video.episodeOrder) }
     private var suggested: Video? { Video.suggestedEpisode(in: episodes) }
     private var seasons: [Int: [Video]] { Dictionary(grouping: episodes) { $0.seasonNumber ?? Int.max } }
     private var wide: Bool { width >= 760 }
@@ -126,7 +127,7 @@ private struct EpisodeRow: View {
                 Cover(api: api, path: video.thumbnail)
                     .frame(width: wide ? 140 : 84, height: wide ? 78 : 48)
                     .overlay(alignment: .bottom) {
-                        if let progress = video.progress, video.started { PlaybackMeter(progress: progress) }
+                        if let progress = video.progress, video.viewingState == .inProgress { PlaybackMeter(progress: progress) }
                     }
                     .overlay {
                         Image(systemName: "play.fill").font(.system(size: 12, weight: .bold))
@@ -148,12 +149,12 @@ private struct EpisodeRow: View {
                             Text(description).font(.caption).foregroundStyle(CinemaPalette.quiet).lineLimit(1)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                    if let duration = video.remainingLabel ?? video.durationLabel {
+                    if let duration = (video.viewingState == .inProgress ? video.remainingLabel : nil) ?? video.durationLabel {
                         Text(duration).font(.caption).foregroundStyle(CinemaPalette.quiet).lineLimit(1)
                     }
-                    if video.finishedAt != nil {
-                        Image(systemName: "checkmark.circle.fill").foregroundStyle(CinemaPalette.quiet)
-                            .accessibilityLabel("Visionné")
+                    if let state = video.viewingState {
+                        Image(systemName: state.symbol).foregroundStyle(CinemaPalette.quiet)
+                            .accessibilityLabel(state.title)
                     }
                     Image(systemName: "chevron.right").font(.caption.weight(.semibold))
                         .frame(width: 20).accessibilityHidden(true)

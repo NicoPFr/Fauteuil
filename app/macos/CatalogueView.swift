@@ -431,11 +431,13 @@ struct CatalogueView: View {
     }
 
     private var historyVideos: [Video] {
-        model.library.filter { $0.finishedAt != nil || $0.started }.sorted { first, second in
-            let firstUpdate = first.finishedAt ?? first.progress?.updated ?? 0
-            let secondUpdate = second.finishedAt ?? second.progress?.updated ?? 0
-            return firstUpdate > secondUpdate
-        }
+        model.unique(model.library.lazy.map { model.indexedViewingState(for: $0) }
+            .filter { $0.viewingState != nil }.sorted { first, second in
+                let firstUpdate = max(first.lastWatchedAt, first.progress?.updated ?? 0)
+                let secondUpdate = max(second.lastWatchedAt, second.progress?.updated ?? 0)
+                if firstUpdate == secondUpdate && first.offline != second.offline { return first.offline }
+                return firstUpdate > secondUpdate
+            })
     }
 
     private func seriesCard(_ group: CatalogueGroup, anchor: String) -> some View {
@@ -463,7 +465,7 @@ struct CatalogueView: View {
             } else {
                 SeriesExperience(collection: collection, api: model.api, width: width, selectedSeason: Binding(
                     get: { seasons[key] }, set: { seasons[key] = $0 }
-                ), preparing: model.preparing, back: model.back,
+                ), preparing: model.preparing, viewingState: model.indexedViewingState, back: model.back,
                 play: { video in model.play(video) }, open: { video in
                     returnAnchors[browseKey] = "video:" + video.id
                     model.open(video)
@@ -539,7 +541,12 @@ struct CatalogueView: View {
                 Text(episode).font(.caption).foregroundStyle(CinemaPalette.quiet)
             }
             MetadataLine(video: video)
-            if let remaining = video.remainingLabel, let progress = video.progress {
+            if let state = video.viewingState {
+                ViewingBadge(state: state)
+                    .help(state == .watched && (video.youtubeWatchedAt ?? 0) >= (video.finishedAt ?? 0)
+                          ? "Figure dans ton historique YouTube" : "Lecture enregistrée dans Fauteuil")
+            }
+            if video.viewingState == .inProgress, let remaining = video.remainingLabel, let progress = video.progress {
                 HStack(spacing: 10) {
                     PlaybackMeter(progress: progress).frame(width: 105)
                     Text(remaining).font(.caption).foregroundStyle(CinemaPalette.quiet)
@@ -623,13 +630,15 @@ struct CatalogueView: View {
         }
     }
 
-    private func card(_ video: Video, resume: Bool, anchor: String) -> some View {
+    private func card(_ source: Video, resume: Bool, anchor: String) -> some View {
+        let video = model.indexedViewingState(for: source)
         let context = video.seriesId != nil
             ? [video.collection, video.seasonNumber.map { "Saison \($0)" }].compactMap { $0 }.joined(separator: " · ")
             : video.channel ?? video.genre ?? ""
         return CoverButton(api: model.api, title: video.title,
                     subtitle: resume ? video.remainingLabel ?? context : context,
-                    path: video.thumbnail, progress: video.progress, duration: resume ? nil : video.durationLabel) {
+                    path: video.thumbnail, progress: video.viewingState == .inProgress ? video.progress : nil,
+                    duration: resume ? nil : video.durationLabel, viewingState: video.viewingState) {
             if model.detail == nil { returnAnchors[browseKey] = anchor }
             model.open(video)
         }

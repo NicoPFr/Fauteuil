@@ -1,5 +1,13 @@
 import Foundation
 
+enum VideoViewingState {
+    case inProgress
+    case watched
+
+    var title: String { self == .inProgress ? "En cours" : "Vue" }
+    var symbol: String { self == .inProgress ? "play.circle" : "checkmark" }
+}
+
 struct Video: Decodable, Identifiable {
     struct Progress: Decodable {
         let current: Double
@@ -41,6 +49,20 @@ struct Video: Decodable, Identifiable {
 
     var offline: Bool { local == true || downloaded == true }
     var started: Bool { (progress?.current ?? 0) > 5 }
+    var viewingState: VideoViewingState? {
+        if started && (lastWatchedAt == 0 || (progress?.updated ?? 0) > lastWatchedAt) { return .inProgress }
+        return lastWatchedAt > 0 ? .watched : nil
+    }
+    func withViewingHistory(from other: Video) -> Video {
+        var video = self
+        video.youtubeWatchedAt = [youtubeWatchedAt, other.youtubeWatchedAt].compactMap { $0 }.max()
+        video.finishedAt = [finishedAt, other.finishedAt].compactMap { $0 }.max()
+        if progress == nil || (other.progress?.updated ?? 0) > (progress?.updated ?? 0) {
+            video.progress = other.progress
+        }
+        return video
+    }
+
     var remainingLabel: String? {
         guard let progress, progress.current > 5,
               progress.duration > progress.current else { return nil }

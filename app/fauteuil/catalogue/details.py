@@ -25,6 +25,7 @@ from fauteuil.youtube.links import (
     youtube_login_required,
     youtube_video_state,
 )
+from fauteuil.youtube.watch_history import catalogued_watches
 
 
 def video_tags(tags, video_id):
@@ -227,20 +228,41 @@ def remote_details(profile, video_id, preview=False, prepared=None):
     return classify_video(details)
 
 
+def viewing_details(profile, detail, source_id=None, local_id=None):
+    if "error" in detail:
+        return detail
+    ident = detail["id"]
+    source_id = source_id or detail.get("source_id") or ident
+    completed = db(
+        "select max(finished_at) as finished_at from completed_playback where profile=? and id in (?,?,?)",
+        (profile, ident, source_id, local_id),
+    )[0]["finished_at"]
+    if completed is not None:
+        detail["finished_at"] = completed
+    if not source_id.startswith("local:"):
+        watched = catalogued_watches(profile, [source_id]).get(source_id)
+        if watched is not None:
+            detail["youtube_watched_at"] = watched
+    return detail
+
+
 def title_details(profile, video_id, *, preview=False, prefer_local_id=False, prepared=None):
     if video_id.startswith("local:"):
         path = pathlib.Path(video_id[6:]).resolve()
         if not is_local_video(path):
             return {"error": "Fichier local introuvable"}
-        return local_details(profile, path, video_id)
+        return viewing_details(profile, local_details(profile, path, video_id))
     if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
         return {"error": "Fiche vidéo introuvable."}
     path = local_youtube_file(video_id)
     if path is not None:
-        return local_details(
+        detail = local_details(
             profile, path, "local:" + str(path) if prefer_local_id else video_id
         )
+        return viewing_details(profile, detail, source_id=video_id, local_id="local:" + str(path))
     download = next(managed_downloads(video_id), None)
     if download:
-        return downloaded_details(profile, download)
-    return remote_details(profile, video_id, preview=preview, prepared=prepared)
+        detail = downloaded_details(profile, download)
+    else:
+        detail = remote_details(profile, video_id, preview=preview, prepared=prepared)
+    return viewing_details(profile, detail)

@@ -72,12 +72,10 @@ struct SubscriptionCatalogue {
         let cutoff = String(now.addingTimeInterval(-7 * 86400).ISO8601Format().prefix(10))
         let items: [Entry] = byIdentity.compactMap { id, video in
             guard let channel = channelBySource[id] else { return nil }
-            let progress = video.progress?.updated ?? 0
-            let finished = video.lastWatchedAt
             let date = String((video.publishedAt ?? "").prefix(10))
             let state: SubscriptionScope
-            if video.started && (finished == 0 || progress > finished) { state = .inProgress }
-            else if finished > 0 { state = .watched }
+            if video.viewingState == .inProgress { state = .inProgress }
+            else if video.viewingState == .watched { state = .watched }
             else if date >= cutoff && date <= today { state = .new }
             else { state = .toWatch }
             return Entry(video: video, channel: channel, state: state)
@@ -107,13 +105,7 @@ struct SubscriptionCatalogue {
     private static func merged(_ saved: Video, _ indexed: Video) -> Video {
         // Keep a playable copy and the most recent viewing information for its source.
         let preferIndexed = !saved.offline || (saved.local != true && indexed.local == true)
-        var video = preferIndexed ? indexed : saved
-        if let position = [saved.progress, indexed.progress].compactMap({ $0 })
-            .max(by: { ($0.updated ?? 0) < ($1.updated ?? 0) }) {
-            video.progress = position
-        }
-        video.finishedAt = [saved.finishedAt, indexed.finishedAt].compactMap { $0 }.max()
-        video.youtubeWatchedAt = [saved.youtubeWatchedAt, indexed.youtubeWatchedAt].compactMap { $0 }.max()
+        var video = preferIndexed ? indexed.withViewingHistory(from: saved) : saved.withViewingHistory(from: indexed)
         let publication = [saved.publishedAt, indexed.publishedAt].compactMap { $0 }
         video.publishedAt = publication.first { !$0.isEmpty }
         return video
