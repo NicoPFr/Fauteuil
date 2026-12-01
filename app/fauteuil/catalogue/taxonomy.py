@@ -58,7 +58,7 @@ YOUTUBE_GENRES = {
 # Narrow phrases give unclassified videos useful matches without guessing from
 # general words such as “live”, “game” or “film” in an unrelated title.
 TOPIC_TERMS = {
-    "Cuisine": r"voyage en cuisine|recettes? de|cuisine du monde|cooking|food tour",
+    "Cuisine": r"cuisin(?:e|es|er)|recettes? de|cooking|food tour",
     "Automobile": r"moto en autonomie|course moto|rallye moto|rallye automobile|essai auto|motovlog|moto raid",
     "Voyages": r"road trips?|carnets? de voyage|voyage en (?:train|moto|van)|travel vlog|tour du monde",
     "Cinéma": r"cinema|court metrage|long metrage|short film|bande annonce",
