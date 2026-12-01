@@ -7,7 +7,7 @@ La connexion sert à lire tes abonnements YouTube et à proposer leurs dernière
 1. Dans **Abonnements**, clique sur **Configurer Google…** puis **Activer l’API YouTube dans Google Cloud…**. Crée ou sélectionne ton projet et active l’API.
 2. Dans **Google Auth Platform**, configure la présentation de l’application et l’audience. Si ton projet est en mode Test, ajoute ton adresse Google à la liste des utilisateurs test.
 3. Dans **Clients**, crée un client de type **Application de bureau** et télécharge son fichier JSON.
-4. Dans les réglages de Fauteuil, clique sur **Configurer Google…**, sélectionne le JSON et autorise l’accès en lecture seule à YouTube dans ton navigateur.
+4. Dans les réglages de Fauteuil, clique sur **Configurer Google…**, sélectionne le JSON et autorise l’accès en lecture seule à YouTube dans la session sécurisée ouverte par macOS. Fauteuil reprend automatiquement la main après la confirmation.
 
 ## Reconnexion
 

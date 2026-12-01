@@ -96,7 +96,7 @@ class GoogleRoutes:
                             ],
                         )
                     attempt["status"] = "connected"
-                    message = "Compte Google connecté. Tu peux revenir dans Fauteuil."
+                    message = "Compte Google connecté."
                 else:
                     message = (
                         "Le trousseau macOS n’a pas pu enregistrer la connexion Google."
@@ -106,6 +106,16 @@ class GoogleRoutes:
             attempt["message"] = message
             attempt.pop("secret", None)
             attempt.pop("verifier", None)
+        if attempt.get("native"):
+            # Google redirects to the desktop loopback URI. Only the macOS session
+            # receives the second redirect, which carries no credentials.
+            self.send_response(303)
+            self.send_header("Location", "fauteuil-auth://complete?" + up.urlencode({"state": state}))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         body = (
             '<!doctype html><meta charset="utf-8"><title>Fauteuil</title><p>'
             + message
@@ -333,6 +343,9 @@ class GoogleRoutes:
         return self.send_json({"ok": True})
 
     def google_start(self, d):
+        native = d.get("native") is True
+        if native and not self.native_request():
+            return self.send_error(403)
         with oauth_lock:
             client = db("select value from settings where key='google_client_id'")
             secret = google.keychain("get", name="google-client-secret")
@@ -356,6 +369,7 @@ class GoogleRoutes:
                 "client_id": client_id,
                 "secret": secret,
                 "verifier": verifier,
+                "native": native,
             }
             oauth_attempt.clear()
             oauth_attempt[state] = attempt
@@ -371,6 +385,8 @@ class GoogleRoutes:
             "code_challenge_method": "S256",
         }
         url = "https://accounts.google.com/o/oauth2/v2/auth?" + up.urlencode(params)
+        if native:
+            return self.send_json({"authorization_url": url, "state": state})
         browser = "safari" if d.get("browser") == "safari" else None
 
         def open_google():
@@ -392,6 +408,17 @@ class GoogleRoutes:
                     attempt.pop("verifier", None)
 
         threading.Thread(target=open_google, daemon=True).start()
+        return self.send_json({"ok": True})
+
+    def google_cancel(self, d):
+        if not self.native_request():
+            return self.send_error(403)
+        state = d.get("state")
+        if isinstance(state, str):
+            with oauth_lock:
+                attempt = oauth_attempt.get(state)
+                if attempt and attempt.get("native") and attempt["status"] == "pending":
+                    oauth_attempt.pop(state)
         return self.send_json({"ok": True})
 
     def legacy_settings(self, d):

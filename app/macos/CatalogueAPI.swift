@@ -21,9 +21,9 @@ struct Video: Decodable, Identifiable {
     var kept: Bool?
     var watchlisted: Bool?
     let resumeHidden: Bool?
-    let progress: Progress?
+    var progress: Progress?
     let addedAt: Double?
-    let finishedAt: Double?
+    var finishedAt: Double?
     var collection: String?
     var seriesId: String?
     var seasonNumber: Int?
@@ -63,7 +63,17 @@ struct Playlist: Decodable, Identifiable {
     let items: [Video]?
 }
 struct Items<Item: Decodable>: Decodable { let items: [Item] }
-struct Feed: Decodable { let items: [Video]; let connected: Bool?; let notice: String? }
+struct SubscriptionChannel: Decodable, Identifiable {
+    let id: String
+    let title: String
+}
+
+struct Feed: Decodable {
+    let items: [Video]
+    let channels: [SubscriptionChannel]?
+    let connected: Bool?
+    let notice: String?
+}
 struct Profile: Decodable, Identifiable { let id: String; let name: String; let avatar: String }
 struct Profiles: Decodable { let active: String; let profiles: [Profile] }
 struct FollowedSeries: Decodable, Identifiable {
@@ -88,6 +98,7 @@ struct NextVideo: Decodable {
     let themed: Bool?
 }
 struct PlaybackPreferences: Decodable { var autoplay: Bool; var speed: Float }
+struct GoogleSignIn: Decodable { let authorizationUrl: URL; let state: String }
 struct GoogleStatus: Decodable { let connected: Bool; let configured: Bool; let status: String; let message: String }
 struct LocalImport: Decodable, Identifiable {
     var id: String { path }

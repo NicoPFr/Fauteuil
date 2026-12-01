@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import SwiftUI
 
@@ -64,6 +65,7 @@ final class CatalogueModel: ObservableObject {
     @Published var searchResults: [Video] = []
     @Published var library: [Video] = []
     @Published var subscriptions: [Video] = []
+    @Published private(set) var subscriptionChannels: [SubscriptionChannel] = []
     @Published var trends: [Video] = []
     @Published var followed: [FollowedSeries] = []
     @Published var playlists: [Playlist] = []
@@ -300,6 +302,7 @@ final class CatalogueModel: ObservableObject {
             async let account: Void = refreshGoogle()
             if let cached: Feed = try? await api.get("api/google/suggestions", query: ["cached": "1"]), !Task.isCancelled {
                 subscriptions = cached.items
+                subscriptionChannels = cached.channels ?? []
             }
             async let popular: Items<Video>? = try? api.get("api/google/trending", timeout: 45)
             do {
@@ -307,6 +310,7 @@ final class CatalogueModel: ObservableObject {
                     query: force ? ["refresh": "1"] : [:], timeout: 180)
                 guard !Task.isCancelled else { return }
                 subscriptions = fresh.items
+                subscriptionChannels = fresh.channels ?? subscriptionChannels
                 subscriptionNotice = fresh.notice
                 if fresh.connected != google?.connected { await refreshGoogle() }
                 if !Task.isCancelled {
@@ -585,28 +589,51 @@ final class CatalogueModel: ObservableObject {
 
     func connectGoogle() {
         guard googleConnectionTask == nil else { return }
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
+            googleNotice = "Ouvre la fenêtre de Fauteuil pour te connecter."
+            return
+        }
+        let authorization = GoogleAuthorization(window: window)
         connectingGoogle = true
         googleNotice = nil
         googleConnectionTask = Task {
-            defer { connectingGoogle = false; googleConnectionTask = nil }
+            var state: String?
+            var returnToWindow = false
+            defer {
+                authorization.finish(returnToWindow: returnToWindow)
+                connectingGoogle = false
+                googleConnectionTask = nil
+            }
             do {
-                let _: APIReply = try await api.post("api/google/start")
-                for _ in 0..<140 {
+                let signIn: GoogleSignIn = try await api.post("api/google/start", body: ["native": true])
+                state = signIn.state
+                try authorization.start(signIn)
+                for _ in 0..<270 {
                     let status: GoogleStatus = try await api.get("api/google/status")
                     google = status
-                    if status.connected {
+                    if status.status == "connected" && status.connected {
+                        returnToWindow = true
                         subscriptionNeedsConsent = false
                         refreshFeed(force: true)
                         return
                     }
                     if status.status == "error" {
+                        returnToWindow = true
                         googleNotice = status.message
                         return
                     }
-                    try await Task.sleep(for: .seconds(2))
+                    if let error = authorization.error { throw error }
+                    try await Task.sleep(for: .seconds(1))
                 }
+                throw CatalogueAPI.Failure(text: "La demande de connexion Google a expiré.")
             } catch {
-                if !Task.isCancelled { googleNotice = error.localizedDescription }
+                if let state, !Task.isCancelled {
+                    let _: APIReply? = try? await api.post("api/google/cancel", body: ["state": state])
+                    if let status: GoogleStatus = try? await api.get("api/google/status") { google = status }
+                }
+                if !(error is CancellationError) && !Task.isCancelled {
+                    googleNotice = error.localizedDescription
+                }
             }
         }
     }
@@ -616,6 +643,7 @@ final class CatalogueModel: ObservableObject {
         do {
             let _: APIReply = try await api.post("api/google/disconnect")
             subscriptions = []
+            subscriptionChannels = []
             subscriptionNotice = nil
             googleNotice = nil
             subscriptionNeedsConsent = false

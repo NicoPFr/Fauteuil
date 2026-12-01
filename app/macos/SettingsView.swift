@@ -151,7 +151,7 @@ struct GoogleAccountSummary: View {
             if model.connectingGoogle || status?.status == "pending" || status?.status == "exchanging" {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Confirme la connexion dans ton navigateur.")
+                    Text("Autorisation Google en cours…")
                 }
             } else if let status {
                 if !status.configured {

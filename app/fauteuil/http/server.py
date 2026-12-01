@@ -57,6 +57,7 @@ class GatewayHandler(
         "/api/google/settings": GoogleRoutes.google_settings,
         "/api/google/disconnect": GoogleRoutes.google_disconnect,
         "/api/google/start": GoogleRoutes.google_start,
+        "/api/google/cancel": GoogleRoutes.google_cancel,
         "/api/progress": MediaRoutes.update_progress,
         "/api/playback/preferences": MediaRoutes.save_player_preferences,
         "/api/playback/resume": MediaRoutes.set_resume_visibility,

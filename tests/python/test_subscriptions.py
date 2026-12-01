@@ -1,6 +1,9 @@
+from http.client import HTTPConnection
 from io import BytesIO
+import json
 from unittest.mock import call, patch
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fauteuil.storage.database import db
 from fauteuil.youtube import google, subscriptions
@@ -102,3 +105,49 @@ class SubscriptionsTest(GatewayTestCase):
             self.assertEqual(self.request("/api/google/suggestions"), success)
         self.assertEqual(token.call_args_list, [call(), call(rejected="old")])
         self.assertEqual(load.call_args_list, [call("old", force=False), call("new", force=True)])
+
+    def test_native_authorization_redirects_to_the_app_after_saving_credentials(self):
+        from fauteuil.http.routes import google as routes
+
+        db("insert into settings values('google_client_id','fixture.apps.googleusercontent.com')", write=True)
+        client = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+        self.addCleanup(client.close)
+
+        def post(path, body, native=True):
+            headers = {"Content-Type": "application/json"}
+            if native:
+                headers["X-Cinema-Import"] = "fixture-native"
+            client.request("POST", path, json.dumps(body), headers)
+            return client.getresponse()
+
+        self.enterContext(patch.dict(routes.oauth_attempt, {}, clear=True))
+        self.enterContext(patch.dict("os.environ", {"CINEMA_IMPORT_TOKEN": "fixture-native"}))
+        self.enterContext(patch.object(google, "keychain", return_value="fixture"))
+        with patch.object(routes.webbrowser, "get") as browser:
+            rejected = post("/api/google/start", {"native": True}, native=False)
+            self.assertEqual(rejected.status, 403)
+            rejected.read()
+
+            response = post("/api/google/start", {"native": True})
+            self.assertEqual(response.status, 200)
+            authorization = json.loads(response.read())
+            browser.assert_not_called()
+        state = authorization["state"]
+        params = parse_qs(urlsplit(authorization["authorization_url"]).query)
+        self.assertEqual(params["state"], [state])
+        self.assertEqual(params["code_challenge_method"], ["S256"])
+
+        payload = {"access_token": "fixture-access", "refresh_token": "fixture-refresh"}
+        with patch.object(routes.urllib.request, "urlopen", return_value=BytesIO(json.dumps(payload).encode())):
+            client.request("GET", "/?" + urlencode({"state": state, "code": "fixture-auth-code"}))
+            callback = client.getresponse()
+            self.assertEqual(callback.status, 303)
+            destination = urlsplit(callback.getheader("Location"))
+            self.assertEqual((destination.scheme, destination.netloc), ("fauteuil-auth", "complete"))
+            self.assertEqual(parse_qs(destination.query), {"state": [state]})
+            self.assertEqual(callback.read(), b"")
+
+        status = self.request("/api/google/status")
+        self.assertTrue(status["connected"])
+        self.assertEqual(status["status"], "connected")
+        self.assertEqual(db("select value from settings where key='google_access'")[0]["value"], "fixture-access")

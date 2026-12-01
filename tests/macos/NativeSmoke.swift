@@ -76,6 +76,35 @@ struct NativeSmoke {
                     "Le catalogue combine le filtre par thème et la recherche sans accents.")
     }
 
+    private static func verifySubscriptionCatalogue() throws {
+        func video(_ properties: [String: Any]) throws -> Video {
+            let item = properties.merging(["title": "Titre", "channel": "Créations du lac", "channelId": "lake"]) { current, _ in current }
+            return try JSONDecoder().decode(Video.self, from: JSONSerialization.data(withJSONObject: item))
+        }
+
+        let fresh = try video(["id": "fresh", "publishedAt": "2026-12-01T10:01:00Z"])
+        let old = try video(["id": "old", "publishedAt": "2026-11-12"])
+        let watched = try video(["id": "watched", "publishedAt": "2026-11-07", "finishedAt": 90])
+        let source = try video(["id": "resume", "finishedAt": 200])
+        let local = try video(["id": "local:/film.mp4", "sourceId": "resume", "local": true,
+                               "progress": ["current": 70, "duration": 120, "updated": 250]])
+        let personal = try video(["id": "local:/personal.mp4", "local": true])
+        let foreign = try video(["id": "foreign", "channelId": "other"])
+
+        let catalogue = SubscriptionCatalogue(latest: [fresh],
+            channels: [SubscriptionChannel(id: "lake", title: "Créations du lac")],
+            library: [personal, local, source, old, watched, foreign],
+            now: try Date("2026-12-01T18:00:00Z", strategy: .iso8601))
+        try require(catalogue.items(in: .new, channel: "").map(\.id) == ["fresh"], "Une publication récente doit être une nouveauté.")
+        try require(catalogue.items(in: .toWatch, channel: "lake").map(\.id) == ["old"], "Une ancienne vidéo non lue doit rester à voir.")
+        try require(catalogue.items(in: .watched, channel: "").map(\.id) == ["watched"], "Il faut retrouver les vidéos terminées même hors du flux récent.")
+        let inProgress = catalogue.items(in: .inProgress, channel: "")
+        try require(inProgress.count == 1 && inProgress.first?.video.id == local.id,
+                    "Une reprise plus récente doit préférer la copie locale à sa fiche distante.")
+        try require(catalogue.items(in: .overview, channel: "other").isEmpty,
+                    "Le catalogue ne doit pas mélanger différentes chaînes qui portent le même nom.")
+    }
+
     private static func run() async throws {
         let args = CommandLine.arguments
         let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
@@ -98,6 +127,7 @@ struct NativeSmoke {
         // Keep the test window off screen. The same hosting view is built by the installed application.
         window.layoutIfNeeded()
         await model.reload()
+        try verifySubscriptionCatalogue()
         try require(model.library.count == 3, "La bibliothèque de test doit contenir les trois vidéos.")
         try require(model.featuredVideos.count == 3, "Les vidéos doivent pouvoir être mises à l’affiche.")
         let local = model.library.filter(LibraryScope.downloaded.includes)

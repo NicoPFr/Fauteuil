@@ -13,6 +13,7 @@ struct CatalogueView: View {
     @State private var seriesScope: SeriesBrowseScope = .overview
     @State private var seasons: [String: Int] = [:]
     @State private var subscriptionChannel = ""
+    @State private var subscriptionScope: SubscriptionScope = .overview
     @State private var removal: Video?
     @State private var returnAnchors: [String: String] = [:]
 
@@ -60,6 +61,11 @@ struct CatalogueView: View {
                                     .onChange(of: seriesScope) { _ in
                                         guard model.destination == .series, model.collection == nil, model.detail == nil else { return }
                                         seriesFilter = ""
+                                        returnAnchors.removeValue(forKey: browseKey)
+                                        scroll.scrollTo("top", anchor: .top)
+                                    }
+                                    .onChange(of: subscriptionScope) { _ in
+                                        guard model.destination == .subscriptions, model.detail == nil else { return }
                                         returnAnchors.removeValue(forKey: browseKey)
                                         scroll.scrollTo("top", anchor: .top)
                                     }
@@ -305,6 +311,12 @@ struct CatalogueView: View {
                                  returnAnchors[browseKey] = anchor
                                  model.showFollowedSeries(entry)
                              })
+        } else if model.destination == .subscriptions {
+            SubscriptionsView(model: model, scope: $subscriptionScope, channel: $subscriptionChannel,
+                              configure: { settings = true }, open: { video, anchor in
+                                  returnAnchors[browseKey] = anchor
+                                  model.open(video)
+                              })
         } else {
             destinationView
         }
@@ -352,8 +364,6 @@ struct CatalogueView: View {
         switch model.destination {
         case .playlists:
             playlistsDestination
-        case .subscriptions:
-            subscriptionsDestination
         case .offline:
             rail("Téléchargements conservés", videos: model.recent.filter { $0.kept == true })
             rail("Téléchargements temporaires", videos: model.recent.filter { $0.downloaded == true && $0.kept != true })
@@ -369,7 +379,7 @@ struct CatalogueView: View {
             }
         case .films:
             filmsDestination
-        case .home, .series: EmptyView()
+        case .home, .series, .subscriptions: EmptyView()
         }
     }
 
@@ -405,35 +415,6 @@ struct CatalogueView: View {
         LazyVGrid(columns: columns, spacing: 14) {
             ForEach(model.playlists) { playlist in playlistCard(playlist) }
         }
-    }
-
-    @ViewBuilder private var subscriptionsDestination: some View {
-        let channels = Set(model.subscriptions.compactMap(\.channel)).sorted()
-        let videos = model.subscriptions.filter { subscriptionChannel.isEmpty || $0.channel == subscriptionChannel }
-        GoogleAccountSummary(model: model) { settings = true }
-        if !channels.isEmpty || model.google?.connected == true {
-            HStack {
-                if !channels.isEmpty {
-                    Picker("Chaîne", selection: $subscriptionChannel) {
-                        Text("Toutes").tag("")
-                        ForEach(channels, id: \.self) { Text($0).tag($0) }
-                    }
-                }
-                Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
-                    .disabled(model.refreshingFeed)
-                if model.refreshingFeed {
-                    ProgressView().controlSize(.small).accessibilityLabel("Actualisation des abonnements")
-                }
-            }
-        }
-        if let notice = model.subscriptionNotice, !notice.isEmpty,
-           model.google?.connected == true || !model.subscriptions.isEmpty {
-            empty(notice)
-        }
-        if videos.isEmpty && model.google?.connected == true && !model.refreshingFeed && model.subscriptionNotice == nil {
-            empty("Aucune vidéo longue à afficher.")
-        }
-        grid(videos)
     }
 
     @ViewBuilder private var filmsDestination: some View {
