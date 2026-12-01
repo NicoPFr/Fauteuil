@@ -7,8 +7,10 @@ import time
 import unittest
 from unittest.mock import patch
 
+from fauteuil.catalogue import details
 from fauteuil.downloads import jobs
 from fauteuil.storage import database
+from gateway_fixture import GatewayTestCase
 
 VIDEO_ID = "offlineTest"
 
@@ -73,3 +75,54 @@ class OfflineDownloadTest(unittest.TestCase):
         self.assertEqual(playback_result["path"], offline_result["path"])
         self.assertEqual(download.call_count, 1)
         self.assertTrue(next(jobs.managed_downloads(VIDEO_ID))["kept"])
+
+
+class OfflineDetailsTest(GatewayTestCase):
+    def setUp(self):
+        super().setUp()
+        output = self.data / "À regarder/1234567890abcdef/Movies/Film.mp4"
+        output.parent.mkdir(parents=True)
+        output.touch()
+        database.db(
+            "insert into temporary_downloads(id,path,created,kept) values(?,?,0,1)",
+            (VIDEO_ID, str(output)),
+            write=True,
+        )
+        self.tags = {"artist": "Studio du lac"}
+        self.enterContext(patch.object(
+            details, "video_metadata", return_value={"tags": self.tags, "duration": 245}
+        ))
+
+    def test_existing_download_uses_saved_description_even_after_cache_cleanup(self):
+        synopsis = "L’histoire d’un voyage.\n\nLe retour au village."
+        with database.connect() as connection:
+            connection.execute(
+                "insert into video_synopses values(?,?,1,'recorded')",
+                (VIDEO_ID, synopsis),
+            )
+            connection.executemany(
+                "insert into video_synopses values(?,'Autre vidéo',2,'recorded')",
+                ((f"catalog{i:04}",) for i in range(500)),
+            )
+        details.remote_details(
+            "default", "otherVideo1", prepared=lambda _: {"description": "Autre synopsis"}
+        )
+        rows = database.db("select count(*) as count from video_synopses")
+        self.assertEqual(rows[0]["count"], 501)
+        with patch.object(details, "remote_details") as remote:
+            for query in ("", "&preview=1"):
+                fiche = self.request("/api/details?id=" + VIDEO_ID + query)
+                self.assertEqual(fiche["description"], synopsis)
+                self.assertTrue(fiche["downloaded"])
+                self.assertTrue(fiche["kept"])
+            remote.assert_not_called()
+
+    def test_download_uses_embedded_description_or_an_empty_field(self):
+        with patch.object(details, "remote_details") as remote:
+            self.tags.update(synopsis="  ", description="Synopsis dans le MP4.")
+            fiche = self.request("/api/details?id=" + VIDEO_ID)
+            self.assertEqual(fiche["description"], "Synopsis dans le MP4.")
+            self.tags.pop("description")
+            fiche = self.request("/api/details?id=" + VIDEO_ID)
+            self.assertEqual(fiche["description"], "")
+            remote.assert_not_called()

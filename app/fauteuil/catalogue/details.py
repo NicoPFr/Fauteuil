@@ -87,6 +87,13 @@ def downloaded_details(profile, entry):
     )
     metadata = video_metadata(path)
     tags = metadata["tags"]
+    description = (tags.get("synopsis") or "").strip() or (
+        tags.get("description") or ""
+    ).strip()
+    if not description:
+        # Legacy MP4s may still have the original description in the catalogue.
+        cached = db("select description from video_synopses where id=?", (video_id,))
+        description = (cached[0]["description"] or "").strip() if cached else ""
     cover = path.with_suffix(".jpg")
     return classify_video(
         {
@@ -94,9 +101,7 @@ def downloaded_details(profile, entry):
             "title": display_title(path),
             "downloaded": True,
             "kept": bool(entry["kept"]),
-            "description": tags.get("synopsis")
-            or tags.get("description")
-            or "Vidéo disponible hors ligne.",
+            "description": description,
             "channel": tags.get("artist") or "YouTube",
             "duration": int(metadata["duration"]),
             **video_tags(tags, video_id),
@@ -197,7 +202,11 @@ def remote_details(profile, video_id, preview=False, prepared=None):
                     ),
                 )
                 connection.execute(
-                    "delete from video_synopses where id in (select id from video_synopses order by fetched_at desc limit -1 offset 500)"
+                    """delete from video_synopses where id in (
+                        select s.id from video_synopses s
+                        where not exists (select 1 from temporary_downloads d where d.id=s.id)
+                        order by s.fetched_at desc limit -1 offset 500
+                    )"""
                 )
         except (OSError, ValueError, subprocess.SubprocessError):
             if not catalogued:

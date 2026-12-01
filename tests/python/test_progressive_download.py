@@ -90,9 +90,11 @@ class ProgressiveDownloadTest(unittest.TestCase):
             url = f'http://127.0.0.1:{server.server_port}/fixture.mp4'
             (root / 'fixture.vtt').write_text('WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nBonjour\n')
             metadata = root / 'metadata.json'
+            description = 'Premier paragraphe.\n\n' + 'Un récit de voyage à vélo. ' * 35 + 'Fin.'
             metadata.write_text(json.dumps({
                 'id': 'fixture', 'title': 'Film : français / essai', 'duration': 4,
                 'channel': 'Studio du lac', 'upload_date': '20261001',
+                'description': description,
                 'extractor': 'generic', 'extractor_key': 'Generic', 'webpage_url': url,
                 'subtitles': {'fr': [{'url': url.replace('.mp4', '.vtt'), 'ext': 'vtt'}]},
                 'formats': [{'format_id': 'mp4', 'url': url, 'ext': 'mp4',
@@ -122,13 +124,14 @@ class ProgressiveDownloadTest(unittest.TestCase):
             playlist = (stage / 'stream/index.m3u8').read_text()
             self.assertIn('#EXT-X-ENDLIST', playlist)
             probe = json.loads(subprocess.check_output([
-                'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_name:format_tags=artist,comment,date',
+                'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_name:format_tags=artist,comment,date,description',
                 '-of', 'json', str(output)
             ]))
             self.assertAlmostEqual(float(probe['format']['duration']), 4, delta=.2)
             self.assertEqual(probe['format']['tags']['artist'], 'Studio du lac')
             self.assertEqual(probe['format']['tags']['comment'], url)
             self.assertEqual(probe['format']['tags']['date'], '20261001')
+            self.assertEqual(probe['format']['tags']['description'], description)
             self.assertEqual({s['codec_name'] for s in probe['streams']}, {'h264', 'aac'})
             self.assertEqual(source.read_bytes(), original)
 

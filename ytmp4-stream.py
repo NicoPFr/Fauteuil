@@ -79,6 +79,7 @@ def remux_stream(info, stage, output):
     metadata = {
         'title': info.get('title') or output.stem,
         'artist': info.get('channel') or info.get('uploader'),
+        'description': (info.get('description') or '')[:12000],
         'comment': info.get('webpage_url'),
         'date': info.get('upload_date'),
     }
