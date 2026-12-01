@@ -335,81 +335,17 @@ struct CatalogueView: View {
         Text(model.destination.rawValue).font(CinemaPalette.display(39)).accessibilityAddTraits(.isHeader)
         switch model.destination {
         case .series:
-            let terms = seriesFilter.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
-            let filtering = !terms.isEmpty
-            let matches: (CatalogueGroup) -> Bool = { group in
-                let name = group.title + " " + group.videos.compactMap(\.channel).joined(separator: " ")
-                return terms.allSatisfy {
-                    name.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
-                }
-            }
-            let detected = seriesSection == .channels ? [] : model.seriesGroups.filter(matches)
-            let channels = seriesSection == .programmes ? [] : model.channelGroups.filter(matches)
-            Picker("Afficher", selection: $seriesSection) {
-                ForEach(SeriesSection.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
-            }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            HStack {
-                TextField("Filtrer les séries et les chaînes", text: $seriesFilter)
-                    .textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("Filtrer les séries et les chaînes")
-                if filtering { Button("Effacer") { seriesFilter = "" } }
-            }.frame(maxWidth: 390)
-            if detected.isEmpty && channels.isEmpty && !filtering {
-                empty("Aucun regroupement dans cette vue. Les vidéos connues de Fauteuil sont analysées automatiquement.")
-            } else if detected.isEmpty && channels.isEmpty {
-                empty("Aucune série ou chaîne ne correspond à ce filtre.")
-            }
-            if !detected.isEmpty {
-                sectionHeading("Séries détectées")
-                seriesGrid(detected)
-            }
-            if !filtering && seriesSection == .all && !model.followed.isEmpty {
-                sectionHeading("Séries suivies")
-                ForEach(model.followed) { entry in
-                    HStack {
-                        Text(entry.title)
-                        Spacer()
-                        if let video = entry.video { Button("Dernier épisode") { model.open(video) } }
-                        Button("Ne plus suivre") {
-                            Task { await model.command("api/series/unfollow", body: ["id": entry.id]) }
-                        }
-                    }
-                }
-            }
-            if !channels.isEmpty {
-                sectionHeading("Par chaîne YouTube")
-                seriesGrid(channels)
-            }
-            if !filtering && seriesSection == .all { SeriesForm(model: model) }
+            seriesDestination
         case .playlists:
-            HStack {
-                Button("Importer une playlist…", systemImage: "plus") { settings = true }
-                Button("Synchroniser mes playlists", systemImage: "arrow.clockwise") {
-                    Task { await model.command("api/playlists/sync") }
-                }
-            }
-            if model.playlists.isEmpty { empty("Aucune playlist ajoutée.") }
-            LazyVGrid(columns: columns, spacing: 14) {
-                ForEach(model.playlists) { playlist in playlistCard(playlist) }
-            }
+            playlistsDestination
         case .subscriptions:
-            let channels = Set(model.subscriptions.compactMap(\.channel)).sorted()
-            HStack {
-                Picker("Chaîne", selection: $subscriptionChannel) {
-                    Text("Toutes").tag("")
-                    ForEach(channels, id: \.self) { Text($0).tag($0) }
-                }
-                Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
-                Button("Compte Google…") { settings = true }
-            }
-            grid(model.subscriptions.filter { subscriptionChannel.isEmpty || $0.channel == subscriptionChannel })
+            subscriptionsDestination
         case .offline:
             rail("Téléchargements conservés", videos: model.recent.filter { $0.kept == true })
             rail("Téléchargements temporaires", videos: model.recent.filter { $0.downloaded == true && $0.kept != true })
             grid(model.recent.filter { $0.local == true })
         case .history:
-            grid(model.library.filter { $0.finishedAt != nil || $0.started }
-                .sorted { ($0.finishedAt ?? $0.progress?.updated ?? 0) > ($1.finishedAt ?? $1.progress?.updated ?? 0) })
+            grid(historyVideos)
         case .saved:
             grid(model.library.filter { $0.watchlisted == true })
         case .library:
@@ -418,17 +354,104 @@ struct CatalogueView: View {
                 card(video, resume: false, anchor: "video:" + video.id).id("video:" + video.id)
             }
         case .films:
-            let videos = model.recent.filter { $0.seriesId == nil }
-            let genres = Set(videos.compactMap(\.genre).filter { !$0.isEmpty }).sorted()
-            HStack {
-                Picker("Catégorie", selection: $genre) {
-                    Text("Toutes").tag("")
-                    ForEach(genres, id: \.self) { Text($0).tag($0) }
-                }
-                Button("Ajouter…", systemImage: "plus") { model.importFiles?() }
-            }
-            grid(videos.filter { genre.isEmpty || $0.genre == genre })
+            filmsDestination
         case .home: EmptyView()
+        }
+    }
+
+    @ViewBuilder private var seriesDestination: some View {
+        let terms = seriesFilter.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+        let filtering = !terms.isEmpty
+        let matches: (CatalogueGroup) -> Bool = { group in
+            let name = group.title + " " + group.videos.compactMap(\.channel).joined(separator: " ")
+            return terms.allSatisfy {
+                name.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
+            }
+        }
+        let detected = seriesSection == .channels ? [] : model.seriesGroups.filter(matches)
+        let channels = seriesSection == .programmes ? [] : model.channelGroups.filter(matches)
+        Picker("Afficher", selection: $seriesSection) {
+            ForEach(SeriesSection.allCases, id: \.self) { option in Text(option.rawValue).tag(option) }
+        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        HStack {
+            TextField("Filtrer les séries et les chaînes", text: $seriesFilter)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Filtrer les séries et les chaînes")
+            if filtering { Button("Effacer") { seriesFilter = "" } }
+        }.frame(maxWidth: 390)
+        if detected.isEmpty && channels.isEmpty && !filtering {
+            empty("Aucun regroupement dans cette vue. Les vidéos connues de Fauteuil sont analysées automatiquement.")
+        } else if detected.isEmpty && channels.isEmpty {
+            empty("Aucune série ou chaîne ne correspond à ce filtre.")
+        }
+        if !detected.isEmpty {
+            sectionHeading("Séries détectées")
+            seriesGrid(detected)
+        }
+        if !filtering && seriesSection == .all && !model.followed.isEmpty {
+            sectionHeading("Séries suivies")
+            ForEach(model.followed) { entry in
+                HStack {
+                    Text(entry.title)
+                    Spacer()
+                    if let video = entry.video { Button("Dernier épisode") { model.open(video) } }
+                    Button("Ne plus suivre") {
+                        Task { await model.command("api/series/unfollow", body: ["id": entry.id]) }
+                    }
+                }
+            }
+        }
+        if !channels.isEmpty {
+            sectionHeading("Par chaîne YouTube")
+            seriesGrid(channels)
+        }
+        if !filtering && seriesSection == .all { SeriesForm(model: model) }
+    }
+
+    @ViewBuilder private var playlistsDestination: some View {
+        HStack {
+            Button("Importer une playlist…", systemImage: "plus") { settings = true }
+            Button("Synchroniser mes playlists", systemImage: "arrow.clockwise") {
+                Task { await model.command("api/playlists/sync") }
+            }
+        }
+        if model.playlists.isEmpty { empty("Aucune playlist ajoutée.") }
+        LazyVGrid(columns: columns, spacing: 14) {
+            ForEach(model.playlists) { playlist in playlistCard(playlist) }
+        }
+    }
+
+    @ViewBuilder private var subscriptionsDestination: some View {
+        let channels = Set(model.subscriptions.compactMap(\.channel)).sorted()
+        HStack {
+            Picker("Chaîne", selection: $subscriptionChannel) {
+                Text("Toutes").tag("")
+                ForEach(channels, id: \.self) { Text($0).tag($0) }
+            }
+            Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
+            Button("Compte Google…") { settings = true }
+        }
+        grid(model.subscriptions.filter { subscriptionChannel.isEmpty || $0.channel == subscriptionChannel })
+    }
+
+    @ViewBuilder private var filmsDestination: some View {
+        let videos = model.recent.filter { $0.seriesId == nil }
+        let genres = Set(videos.compactMap(\.genre).filter { !$0.isEmpty }).sorted()
+        HStack {
+            Picker("Catégorie", selection: $genre) {
+                Text("Toutes").tag("")
+                ForEach(genres, id: \.self) { Text($0).tag($0) }
+            }
+            Button("Ajouter…", systemImage: "plus") { model.importFiles?() }
+        }
+        grid(videos.filter { genre.isEmpty || $0.genre == genre })
+    }
+
+    private var historyVideos: [Video] {
+        model.library.filter { $0.finishedAt != nil || $0.started }.sorted { first, second in
+            let firstUpdate = first.finishedAt ?? first.progress?.updated ?? 0
+            let secondUpdate = second.finishedAt ?? second.progress?.updated ?? 0
+            return firstUpdate > secondUpdate
         }
     }
 
