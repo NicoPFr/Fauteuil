@@ -580,6 +580,17 @@ final class CatalogueModel: ObservableObject {
         } catch { report(error) }
     }
 
+    func importYouTubeHistory(_ file: URL) async throws -> YouTubeHistoryStatus {
+        guard let profile = profiles?.active else {
+            throw CatalogueAPI.Failure(text: "Aucun profil Fauteuil n’est actif.")
+        }
+        let history = try await Task.detached(priority: .utility) { try YouTubeHistoryImport.read(file) }.value
+        let status: YouTubeHistoryStatus = try await api.post("api/google/watch-history/import",
+            body: ["profile": profile, "videos": history], timeout: 90)
+        await reloadIndexedVideos()
+        return status
+    }
+
     func refreshGoogle() async {
         guard !connectingGoogle else { return }
         if let status: GoogleStatus = try? await api.get("api/google/status"), !Task.isCancelled, !connectingGoogle {

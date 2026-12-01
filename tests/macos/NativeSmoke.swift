@@ -76,6 +76,23 @@ struct NativeSmoke {
                     "Le catalogue combine le filtre par thème et la recherche sans accents.")
     }
 
+    private static func verifyYouTubeTakeout() throws {
+        let json = """
+        [
+          {"titleUrl":"https://www.youtube.com/watch?v=abcdefghijk", "time":"2024-01-03T00:00:00.234Z", "products":["YouTube"]},
+          {"titleUrl":"https://youtu.be/abcdefghijk", "time":"2024-01-03T00:00:00Z"},
+          {"titleUrl":"https://www.youtube.com/results?search_query=demo", "time":"2024-01-03T00:00:00Z"},
+          {"titleUrl":"https://example.com/watch?v=otherVideo1", "time":"2024-01-03T00:00:00Z"},
+          {"titleUrl":"https://www.youtube.com/watch?v=otherVideo1", "time":"2024-01-03T00:00:00Z", "details":[{"name":"From Google Ads"}]}
+        ]
+        """
+        let records = try YouTubeHistoryImport.parse(Data(json.utf8))
+        try require(records.count == 1, "Importe uniquement les visionnages YouTube valides, une fois par vidéo.")
+        let recent = try Date("2024-01-03T00:00:00Z", strategy: .iso8601).timeIntervalSince1970 + 0.234
+        try require(abs((records["abcdefghijk"] ?? 0) - recent) < 0.01,
+                    "Un historique contenant plusieurs lectures doit garder la plus récente.")
+    }
+
     private static func verifySubscriptionCatalogue() throws {
         func video(_ properties: [String: Any]) throws -> Video {
             let item = properties.merging(["title": "Titre", "channel": "Créations du lac", "channelId": "lake"]) { current, _ in current }
@@ -85,6 +102,7 @@ struct NativeSmoke {
         let fresh = try video(["id": "fresh", "publishedAt": "2026-12-01T10:01:00Z"])
         let old = try video(["id": "old", "publishedAt": "2026-11-12"])
         let watched = try video(["id": "watched", "publishedAt": "2026-11-07", "finishedAt": 90])
+        let watchedOnYouTube = try video(["id": "youtubeWatch", "publishedAt": "2026-12-01", "youtubeWatchedAt": 100])
         let source = try video(["id": "resume", "finishedAt": 200])
         let local = try video(["id": "local:/film.mp4", "sourceId": "resume", "local": true,
                                "progress": ["current": 70, "duration": 120, "updated": 250]])
@@ -93,11 +111,11 @@ struct NativeSmoke {
 
         let catalogue = SubscriptionCatalogue(latest: [fresh],
             channels: [SubscriptionChannel(id: "lake", title: "Créations du lac")],
-            library: [personal, local, source, old, watched, foreign],
+            library: [personal, local, source, old, watched, watchedOnYouTube, foreign],
             now: try Date("2026-12-01T18:00:00Z", strategy: .iso8601))
         try require(catalogue.items(in: .new, channel: "").map(\.id) == ["fresh"], "Une publication récente doit être une nouveauté.")
         try require(catalogue.items(in: .toWatch, channel: "lake").map(\.id) == ["old"], "Une ancienne vidéo non lue doit rester à voir.")
-        try require(catalogue.items(in: .watched, channel: "").map(\.id) == ["watched"], "Il faut retrouver les vidéos terminées même hors du flux récent.")
+        try require(catalogue.items(in: .watched, channel: "").map(\.id) == ["youtubeWatch", "watched"], "Les vidéos vues dans Fauteuil ou sur YouTube doivent sortir des nouveautés.")
         let inProgress = catalogue.items(in: .inProgress, channel: "")
         try require(inProgress.count == 1 && inProgress.first?.video.id == local.id,
                     "Une reprise plus récente doit préférer la copie locale à sa fiche distante.")
@@ -128,6 +146,7 @@ struct NativeSmoke {
         window.layoutIfNeeded()
         await model.reload()
         try verifySubscriptionCatalogue()
+        try verifyYouTubeTakeout()
         try require(model.library.count == 3, "La bibliothèque de test doit contenir les trois vidéos.")
         try require(model.featuredVideos.count == 3, "Les vidéos doivent pouvoir être mises à l’affiche.")
         let local = model.library.filter(LibraryScope.downloaded.includes)

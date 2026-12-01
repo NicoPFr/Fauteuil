@@ -17,6 +17,12 @@ Pour un projet de type Externe en mode Test, Google limite à sept jours le jeto
 
 Le secret client est conservé dans le trousseau macOS. Le jeton de renouvellement est également dans le trousseau. Le flux d’autorisation utilise PKCE et redirige vers `127.0.0.1` sur le Mac.
 
+## Historique de visionnage YouTube
+
+Dans **Abonnements → Historique YouTube**, importe le fichier JSON de l’historique obtenu avec [Google Takeout](https://takeout.google.com/). Pour l’export, sélectionne **YouTube et YouTube Music**, conserve l’historique et choisis le format JSON. Décompresse l’archive puis sélectionne le fichier **watch-history.json**.
+
+Fauteuil associe les vidéos par identifiant YouTube. Il garde l’identifiant et la date du visionnage dans ton profil local. Un nouvel import remplace l’ancien. Les positions et fins de lecture enregistrées par Fauteuil restent séparées.
+
 ## Sources officielles
 
 - [OAuth pour applications de bureau](https://developers.google.com/identity/protocols/oauth2/native-app)

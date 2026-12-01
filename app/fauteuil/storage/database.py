@@ -60,6 +60,16 @@ def initialize():
             "create table if not exists completed_playback(profile text,id text,finished_at real,primary key(profile,id))"
         )
         c.execute(
+            """create table if not exists youtube_watch_history(
+                profile text not null, id text not null, watched_at real not null, primary key(profile,id)
+            )"""
+        )
+        c.execute(
+            """create table if not exists youtube_history_imports(
+                profile text primary key, imported_at real not null, video_count integer not null
+            )"""
+        )
+        c.execute(
             """create table if not exists hidden_resume(
                 profile text, id text, hidden_at real, primary key(profile,id)
             )"""

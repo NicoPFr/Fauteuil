@@ -73,7 +73,7 @@ struct SubscriptionCatalogue {
         let items: [Entry] = byIdentity.compactMap { id, video in
             guard let channel = channelBySource[id] else { return nil }
             let progress = video.progress?.updated ?? 0
-            let finished = video.finishedAt ?? 0
+            let finished = video.lastWatchedAt
             let date = String((video.publishedAt ?? "").prefix(10))
             let state: SubscriptionScope
             if video.started && (finished == 0 || progress > finished) { state = .inProgress }
@@ -89,7 +89,7 @@ struct SubscriptionCatalogue {
                 if a != b { return a > b }
             }
             if first.state == .watched {
-                let a = first.video.finishedAt ?? 0, b = second.video.finishedAt ?? 0
+                let a = first.video.lastWatchedAt, b = second.video.lastWatchedAt
                 if a != b { return a > b }
             }
             let a = first.video.publishedAt ?? "", b = second.video.publishedAt ?? ""
@@ -113,6 +113,7 @@ struct SubscriptionCatalogue {
             video.progress = position
         }
         video.finishedAt = [saved.finishedAt, indexed.finishedAt].compactMap { $0 }.max()
+        video.youtubeWatchedAt = [saved.youtubeWatchedAt, indexed.youtubeWatchedAt].compactMap { $0 }.max()
         let publication = [saved.publishedAt, indexed.publishedAt].compactMap { $0 }
         video.publishedAt = publication.first { !$0.isEmpty }
         return video
@@ -129,6 +130,7 @@ struct SubscriptionsView: View {
     @Binding var channel: String
     let configure: () -> Void
     let open: (Video, String) -> Void
+    @State private var showingHistory = false
 
     private var columns: [GridItem] { [GridItem(.adaptive(minimum: 175, maximum: 260), spacing: 15)] }
 
@@ -148,6 +150,7 @@ struct SubscriptionsView: View {
                 else { results(catalogue.items(in: scope, channel: channel)) }
             }
         }
+        .sheet(isPresented: $showingHistory) { YouTubeHistoryImportView(model: model) }
         .onChange(of: catalogue.channels.map(\.id)) { ids in
             if !channel.isEmpty && !ids.contains(channel) { channel = "" }
         }
@@ -167,6 +170,9 @@ struct SubscriptionsView: View {
     private var account: some View {
         HStack(spacing: 12) {
             GoogleAccountSummary(model: model, configure: configure)
+            Button("Historique YouTube", systemImage: "clock.arrow.circlepath") { showingHistory = true }
+                .buttonStyle(CinemaButtonStyle(prominent: false))
+                .fixedSize()
             if model.google?.connected == true || !model.subscriptions.isEmpty {
                 Button("Actualiser", systemImage: "arrow.clockwise") { model.refreshFeed(force: true) }
                     .buttonStyle(CinemaButtonStyle(prominent: false)).disabled(model.refreshingFeed)

@@ -24,6 +24,8 @@ struct Video: Decodable, Identifiable {
     var progress: Progress?
     let addedAt: Double?
     var finishedAt: Double?
+    var youtubeWatchedAt: Double?
+    var lastWatchedAt: Double { max(finishedAt ?? 0, youtubeWatchedAt ?? 0) }
     var collection: String?
     var seriesId: String?
     var seasonNumber: Int?

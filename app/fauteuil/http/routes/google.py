@@ -16,7 +16,7 @@ import webbrowser
 from fauteuil import config
 from fauteuil.catalogue.metadata import add
 from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
-from fauteuil.storage.database import connect, db
+from fauteuil.storage.database import active_profile, connect, db
 from fauteuil.youtube import google
 from fauteuil.youtube.google import (
     GOOGLE_RECONNECT_MESSAGE,
@@ -29,9 +29,20 @@ from fauteuil.youtube.subscriptions import (
     saved_subscription_feed,
     subscription_suggestions,
 )
+from fauteuil.youtube.watch_history import replace_watch_history, watch_history_status
 
 
 class GoogleRoutes:
+    def google_watch_history(self, url):
+        if not self.native_request():
+            return self.send_error(403)
+        return self.send_json(watch_history_status(active_profile()))
+
+    def google_import_watch_history(self, data):
+        if not self.native_request():
+            return self.send_error(403)
+        return self.send_json(replace_watch_history(data.get("profile"), data.get("videos")))
+
     def google_callback(self, query):
         state = query.get("state", [""])[0]
         with oauth_lock:

@@ -12,6 +12,7 @@ from fauteuil.http.routes.google import GoogleRoutes
 from fauteuil.http.routes.library import LibraryRoutes
 from fauteuil.http.routes.media import MediaRoutes
 from fauteuil.http.routes.youtube import YoutubeRoutes
+from fauteuil.youtube.watch_history import MAX_WATCH_HISTORY_BYTES
 
 
 class GatewayServer(ThreadingHTTPServer):
@@ -37,6 +38,7 @@ class GatewayHandler(
         "/api/google/trending": GoogleRoutes.google_trending,
         "/api/google/suggestions": GoogleRoutes.google_suggestions,
         "/api/google/status": GoogleRoutes.google_status,
+        "/api/google/watch-history": GoogleRoutes.google_watch_history,
         "/api/subtitle": MediaRoutes.subtitle,
         "/api/next": MediaRoutes.next_title,
         "/api/playback/preferences": MediaRoutes.player_preferences,
@@ -54,6 +56,7 @@ class GatewayHandler(
         "/api/profiles/select": LibraryRoutes.select_profile,
         "/api/profiles/delete": LibraryRoutes.delete_profile,
         "/api/google/setup": GoogleRoutes.google_setup,
+        "/api/google/watch-history/import": GoogleRoutes.google_import_watch_history,
         "/api/google/settings": GoogleRoutes.google_settings,
         "/api/google/disconnect": GoogleRoutes.google_disconnect,
         "/api/google/start": GoogleRoutes.google_start,
@@ -154,16 +157,19 @@ class GatewayHandler(
     def do_POST(self):
         if self.headers.get_content_type() != "application/json":
             return self.send_error(415)
+        route = urlparse(self.path).path
+        if route == "/api/google/watch-history/import" and not self.native_request():
+            return self.send_error(403)
+        maximum = MAX_WATCH_HISTORY_BYTES if route == "/api/google/watch-history/import" else 1024 * 1024
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if not 0 <= length <= 1024 * 1024:
+            if not 0 <= length <= maximum:
                 raise ValueError
             data = json.loads(self.rfile.read(length)) if length else {}
             if not isinstance(data, dict):
                 raise ValueError
         except ValueError:
             return self.send_json({"ok": False, "error": "Requête invalide."})
-        route = urlparse(self.path).path
         try:
             endpoint = self.POST_ROUTES.get(route)
             if endpoint is not None:

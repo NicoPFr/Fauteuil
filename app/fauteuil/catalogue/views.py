@@ -20,6 +20,7 @@ from fauteuil.media.library import (
 )
 from fauteuil.storage.database import db
 from fauteuil.youtube.subscriptions import saved_subscription_feed
+from fauteuil.youtube.watch_history import catalogued_watches
 
 
 def library_items(profile):
@@ -158,8 +159,14 @@ def library_items(profile):
                 "finished_at": finished.get(video_id) or finished.get(source_id),
             }
         )
+    history = catalogued_watches(
+        profile, [item.get("source_id") or item["id"] for item in items if not item.get("local") or item.get("source_id")]
+    )
     for item in items:
-        hidden_at = hidden_resume.get(item.get("source_id") or item["id"])
+        source_id = item.get("source_id") or item["id"]
+        if source_id in history:
+            item["youtube_watched_at"] = history[source_id]
+        hidden_at = hidden_resume.get(source_id)
         # A subsequent viewing brings the title back into Continue Watching.
         item["resume_hidden"] = (
             hidden_at is not None

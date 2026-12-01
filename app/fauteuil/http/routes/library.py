@@ -127,6 +127,8 @@ class LibraryRoutes:
             c.execute("delete from playback_profile where profile=?", (pid,))
             c.execute("delete from recent_searches where profile=?", (pid,))
             c.execute("delete from completed_playback where profile=?", (pid,))
+            c.execute("delete from youtube_watch_history where profile=?", (pid,))
+            c.execute("delete from youtube_history_imports where profile=?", (pid,))
             c.execute("delete from hidden_resume where profile=?", (pid,))
             c.execute("delete from playback_preferences where profile=?", (pid,))
             c.execute("delete from youtube_playlists where profile=?", (pid,))

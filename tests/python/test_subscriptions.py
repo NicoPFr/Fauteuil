@@ -5,6 +5,7 @@ from unittest.mock import call, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from fauteuil.catalogue.metadata import add
 from fauteuil.storage.database import db
 from fauteuil.youtube import google, subscriptions
 from gateway_fixture import GatewayTestCase
@@ -151,3 +152,36 @@ class SubscriptionsTest(GatewayTestCase):
         self.assertTrue(status["connected"])
         self.assertEqual(status["status"], "connected")
         self.assertEqual(db("select value from settings where key='google_access'")[0]["value"], "fixture-access")
+
+    def test_imported_history_is_profile_local_replaces_snapshot_and_preserves_playback(self):
+        rows = [{"id": ident, "title": ident, "duration": 900} for ident in ("abcdefghijk", "otherVideo1")]
+        add(rows)
+        db("insert into completed_playback values('default','abcdefghijk',50)", write=True)
+        client = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+        self.addCleanup(client.close)
+        self.enterContext(patch.dict("os.environ", {"CINEMA_IMPORT_TOKEN": "fixture-native"}))
+        headers = {"Content-Type": "application/json", "X-Cinema-Import": "fixture-native"}
+
+        def load(videos, native=True):
+            body = json.dumps({"profile": "default", "videos": videos})
+            client.request("POST", "/api/google/watch-history/import",
+                           body, headers if native else {"Content-Type": "application/json"})
+            response = client.getresponse()
+            payload = response.read()
+            return response.status, json.loads(payload) if response.status == 200 else None
+
+        self.assertEqual(load({"abcdefghijk": 120}, native=False)[0], 403)
+        self.assertEqual(load({"abcdefghijk": 120, "otherVideo1": 125})[1]["video_count"], 2)
+        library = {item["id"]: item for item in self.request("/api/library")}
+        self.assertEqual(library["abcdefghijk"]["youtube_watched_at"], 120)
+        self.assertEqual(library["abcdefghijk"]["finished_at"], 50)
+        self.assertIsNone(library["otherVideo1"]["finished_at"])
+
+        self.assertIn("error", load({"invalid": 125})[1])
+        self.assertEqual(len(db("select id from youtube_watch_history")), 2)
+        self.assertEqual(load({"otherVideo1": 140})[1]["video_count"], 1)
+        library = {item["id"]: item for item in self.request("/api/library")}
+        self.assertNotIn("youtube_watched_at", library["abcdefghijk"])
+        self.assertEqual(library["otherVideo1"]["youtube_watched_at"], 140)
+        self.request("/api/profiles", {"name": "Autre"})
+        self.assertTrue(all("youtube_watched_at" not in item for item in self.request("/api/library")))
