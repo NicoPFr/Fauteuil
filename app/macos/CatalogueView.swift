@@ -9,16 +9,12 @@ struct CatalogueView: View {
     @State private var libraryFilter = ""
     @State private var libraryCategory = ""
     @State private var seriesFilter = ""
-    @State private var seriesTheme = ""
-    @State private var seriesSection: SeriesSection = .all
+    @State private var seriesTheme: SeriesThemeFilter = .all
+    @State private var seriesScope: SeriesBrowseScope = .overview
     @State private var seasons: [String: Int] = [:]
     @State private var subscriptionChannel = ""
     @State private var removal: Video?
     @State private var returnAnchors: [String: String] = [:]
-
-    private enum SeriesSection: String, CaseIterable {
-        case all = "Tout", programmes = "Séries", channels = "Chaînes"
-    }
 
     private var browseKey: String {
         if let collection = model.collection { return "collection:" + (collection.playlistID ?? collection.catalogueID ?? collection.title) }
@@ -60,6 +56,12 @@ struct CatalogueView: View {
                                     }
                                     .onChange(of: pageKey) { route in
                                         scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
+                                    }
+                                    .onChange(of: seriesScope) { _ in
+                                        guard model.destination == .series, model.collection == nil, model.detail == nil else { return }
+                                        seriesFilter = ""
+                                        returnAnchors.removeValue(forKey: browseKey)
+                                        scroll.scrollTo("top", anchor: .top)
                                     }
                                     .onAppear {
                                         if let anchor = returnAnchors[pageKey] { scroll.scrollTo(anchor, anchor: .top) }
@@ -122,7 +124,11 @@ struct CatalogueView: View {
 
     private func go(_ destination: Destination) {
         searchFocused = false
-        if destination == .series { seriesFilter = ""; seriesSection = .all }
+        if destination == .series && model.destination != .series {
+            seriesFilter = ""
+            seriesTheme = .all
+            seriesScope = .overview
+        }
         returnAnchors.removeValue(forKey: "page:" + destination.rawValue)
         model.navigate(destination)
     }
@@ -290,6 +296,15 @@ struct CatalogueView: View {
             ProgressView().accessibilityLabel("Ouverture de la médiathèque").padding(30)
         } else if model.destination == .home {
             home(width: width, height: height)
+        } else if model.destination == .series {
+            SeriesBrowseView(model: model, width: width, scope: $seriesScope, query: $seriesFilter, theme: $seriesTheme,
+                             openGroup: { group, anchor in
+                                 returnAnchors[browseKey] = anchor
+                                 model.showSeries(group.title, videos: group.videos, id: group.id)
+                             }, openFollowed: { entry, anchor in
+                                 returnAnchors[browseKey] = anchor
+                                 model.showFollowedSeries(entry)
+                             })
         } else {
             destinationView
         }
@@ -335,8 +350,6 @@ struct CatalogueView: View {
     @ViewBuilder private var destinationView: some View {
         Text(model.destination.rawValue).font(CinemaPalette.display(39)).accessibilityAddTraits(.isHeader)
         switch model.destination {
-        case .series:
-            seriesDestination
         case .playlists:
             playlistsDestination
         case .subscriptions:
@@ -356,97 +369,7 @@ struct CatalogueView: View {
             }
         case .films:
             filmsDestination
-        case .home: EmptyView()
-        }
-    }
-
-    @ViewBuilder private var seriesDestination: some View {
-        let terms = seriesFilter.split { !$0.isLetter && !$0.isNumber }
-        let groups = seriesSection == .channels ? [] : model.seriesGroups
-        let themes = orderedThemes(Set(groups.map(\.theme)))
-        let detected = groups.filter { group in
-            (seriesTheme.isEmpty || group.theme == seriesTheme) && matchesSeries(group, terms: terms)
-        }
-        let channels = seriesSection == .programmes || !seriesTheme.isEmpty ? [] :
-            model.channelGroups.filter { matchesSeries($0, terms: terms) }
-        let followed = seriesSection == .channels ? [] : model.followed.filter { entry in
-            let group = entry.video.flatMap { model.seriesGroup(for: $0) }
-            let theme = group?.theme ?? entry.video?.theme
-            guard seriesTheme.isEmpty || theme == seriesTheme else { return false }
-            return matchesSeriesText(entry.title + " " + entry.channel, terms: terms) ||
-                group.map { matchesSeries($0, terms: terms) } == true
-        }
-        seriesFilters(themes)
-        followedShelf(followed)
-        themedSeries(detected)
-        if !channels.isEmpty {
-            sectionHeading("Par chaîne YouTube")
-            seriesGrid(channels)
-        }
-        if detected.isEmpty && channels.isEmpty && followed.isEmpty {
-            empty(terms.isEmpty && seriesTheme.isEmpty ? "Aucune série à afficher." : "Aucune série ne correspond à ces filtres.")
-        }
-        if terms.isEmpty && seriesTheme.isEmpty && seriesSection != .channels { SeriesForm(model: model) }
-    }
-
-    private func matchesSeries(_ group: CatalogueGroup, terms: [Substring]) -> Bool {
-        if terms.isEmpty { return true }
-        let channels = group.videos.compactMap(\.channel)
-        let tags = group.videos.flatMap { $0.tags ?? [] }
-        let text = ([group.title, group.theme] + channels + tags).joined(separator: " ")
-        return matchesSeriesText(text, terms: terms)
-    }
-
-    private func matchesSeriesText(_ text: String, terms: [Substring]) -> Bool {
-        terms.allSatisfy {
-            text.range(of: String($0), options: [.caseInsensitive, .diacriticInsensitive]) != nil
-        }
-    }
-
-    private func orderedThemes(_ themes: Set<String>) -> [String] {
-        let other = "Autres séries"
-        return themes.subtracting([other]).sorted { $0.localizedStandardCompare($1) == .orderedAscending } +
-            (themes.contains(other) ? [other] : [])
-    }
-
-    private func seriesFilters(_ themes: [String]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Picker("Afficher", selection: $seriesSection) {
-                ForEach(SeriesSection.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden().fixedSize()
-                .onChange(of: seriesSection) { if $0 == .channels { seriesTheme = "" } }
-            ViewThatFits(in: .horizontal) {
-                HStack { seriesSearch; themePicker(themes) }
-                VStack(alignment: .leading, spacing: 9) { seriesSearch; themePicker(themes) }
-            }
-        }
-    }
-
-    private var seriesSearch: some View {
-        HStack {
-            TextField("Filtrer les séries et les chaînes", text: $seriesFilter)
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel("Filtrer les séries et les chaînes")
-            if !seriesFilter.isEmpty { Button("Effacer") { seriesFilter = "" } }
-        }.frame(minWidth: 180, maxWidth: 340)
-    }
-
-    @ViewBuilder private func themePicker(_ themes: [String]) -> some View {
-        if !themes.isEmpty {
-            Picker("Thème", selection: $seriesTheme) {
-                Text("Tous les thèmes").tag("")
-                ForEach(themes, id: \.self) { Text($0).tag($0) }
-            }.fixedSize()
-        }
-    }
-
-    private func themedSeries(_ groups: [CatalogueGroup]) -> some View {
-        let byTheme = Dictionary(grouping: groups, by: \.theme)
-        return ForEach(orderedThemes(Set(byTheme.keys)), id: \.self) { theme in
-            VStack(alignment: .leading, spacing: 12) {
-                sectionHeading(theme)
-                seriesGrid(byTheme[theme] ?? [])
-            }
+        case .home, .series: EmptyView()
         }
     }
 
@@ -531,12 +454,6 @@ struct CatalogueView: View {
             let firstUpdate = first.finishedAt ?? first.progress?.updated ?? 0
             let secondUpdate = second.finishedAt ?? second.progress?.updated ?? 0
             return firstUpdate > secondUpdate
-        }
-    }
-
-    private func seriesGrid(_ groups: [CatalogueGroup]) -> some View {
-        LazyVGrid(columns: columns, spacing: 14) {
-            ForEach(groups) { group in seriesCard(group, anchor: group.id).id(group.id) }
         }
     }
 

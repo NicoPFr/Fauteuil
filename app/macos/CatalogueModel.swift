@@ -36,7 +36,7 @@ struct CatalogueGroup: Identifiable {
     let videos: [Video]
     var cover: String? { videos.first { $0.thumbnail?.isEmpty == false }?.thumbnail }
     var isChannel: Bool { id.hasPrefix("channel:") }
-    var theme: String {
+    var theme: String? {
         let themes = videos.compactMap { video -> String? in
             guard let theme = video.theme, !theme.isEmpty else { return nil }
             return theme
@@ -46,7 +46,7 @@ struct CatalogueGroup: Identifiable {
             let a = votes[first]?.count ?? 0
             let b = votes[second]?.count ?? 0
             return a == b ? first.localizedStandardCompare(second) == .orderedAscending : a > b
-        }.first ?? "Autres séries"
+        }.first
     }
     var subtitle: String {
         if isChannel { return videos.count == 1 ? "1 vidéo" : "\(videos.count) vidéos" }

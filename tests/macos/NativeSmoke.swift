@@ -59,6 +59,23 @@ struct NativeSmoke {
         try await until("Les commandes restent visibles après le réglage.") { !visibility.visible }
     }
 
+    private static func verifySeriesBrowse(video: Video, group: CatalogueGroup) throws {
+        var themedVideo = video
+        themedVideo.theme = "Cinéma et animation"
+        let themed = CatalogueGroup(id: group.id, title: group.title, videos: [themedVideo])
+        let unknown = CatalogueGroup(id: "unknown", title: "Carnet du Nord", videos: [])
+        let tracked = FollowedSeries(id: 1, title: group.title, channel: "@demonstration", episode: 1, video: video)
+        let catalogue = SeriesBrowseCatalogue(groups: [unknown, themed], followed: [tracked])
+        try require(catalogue.entries.count == 2, "Les séries suivies ne doivent pas apparaître en double.")
+        try require(catalogue.featured?.id == group.id, "Une série suivie devrait pouvoir ouvrir l’aperçu.")
+        try require(catalogue.themes.map(\.title) == ["Cinéma et animation"],
+                    "L’aperçu ne doit pas créer un rayon fourre-tout.")
+        try require(catalogue.filtered(by: .unclassified, query: "nord").map(\.id) == [unknown.id],
+                    "Les séries sans thème doivent rester accessibles dans le catalogue.")
+        try require(catalogue.filtered(by: .theme("Cinéma et animation"), query: "serie").map(\.id) == [group.id],
+                    "Le catalogue combine le filtre par thème et la recherche sans accents.")
+    }
+
     private static func run() async throws {
         let args = CommandLine.arguments
         let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
@@ -95,6 +112,11 @@ struct NativeSmoke {
         guard let linkedSeries = model.seriesGroup(for: video) else {
             throw CatalogueAPI.Failure(text: "La fiche ne peut pas retrouver sa série.")
         }
+        try verifySeriesBrowse(video: video, group: linkedSeries)
+        model.detail = nil
+        model.destination = .series
+        window.layoutIfNeeded()
+        model.destination = .home
         model.openSeries(linkedSeries, from: video)
         try require(model.detail == nil && model.collection?.catalogueID == linkedSeries.id,
                     "Le lien de la fiche doit ouvrir la série.")
