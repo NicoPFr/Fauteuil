@@ -3,6 +3,7 @@ import SwiftUI
 
 struct CatalogueView: View {
     @ObservedObject var model: CatalogueModel
+    @Environment(\.cinemaSeason) private var season
     @FocusState private var searchFocused: Bool
     @State private var settings = false
     @State private var googleSetup = false
@@ -56,7 +57,9 @@ struct CatalogueView: View {
                                         .padding(.top, 18).padding(.bottom, 36)
                                         .frame(maxWidth: .infinity)
                                         .environment(\.catalogueWidth, width)
+                                        .environment(\.seasonalViewportHeight, geometry.size.height)
                                     }
+                                    .coordinateSpace(name: "seasonal-catalogue")
                                     .onChange(of: pageKey) { route in
                                         scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
                                     }
@@ -90,12 +93,12 @@ struct CatalogueView: View {
             }
         }
         .background {
-            RadialGradient(colors: [Color(red: 0.18, green: 0.081, blue: 0.102), CinemaPalette.background],
-                           center: .topLeading, startRadius: 0, endRadius: 920)
+            RadialGradient(colors: [season.palette.cloth.opacity(0.88), season.palette.ink, CinemaPalette.background],
+                           center: .topLeading, startRadius: 0, endRadius: 1020)
         }
         .foregroundStyle(CinemaPalette.light)
         .preferredColorScheme(.dark)
-        .tint(CinemaPalette.copper)
+        .tint(season.palette.metal)
         .onChange(of: model.focusSearch) { _ in searchFocused = true }
         .sheet(isPresented: $settings) { SettingsView(model: model) }
         .sheet(isPresented: $googleSetup) { GoogleConnectionView(model: model) }
@@ -123,6 +126,9 @@ struct CatalogueView: View {
             HStack(spacing: 7) {
                 if let icon = NSImage(named: NSImage.Name("Fauteuil")) {
                     Image(nsImage: icon).resizable().scaledToFit().frame(width: 33, height: 33)
+                        .overlay(alignment: .bottomTrailing) {
+                            SeasonalSeal(season: season, size: 18).offset(x: 4, y: 3)
+                        }
                 } else {
                     Image(systemName: "sofa.fill").foregroundStyle(CinemaPalette.copper).frame(width: 27)
                 }
@@ -162,10 +168,16 @@ struct CatalogueView: View {
             }.buttonStyle(.plain).foregroundStyle(CinemaPalette.quiet)
         }
         .padding(.horizontal, 11).padding(.bottom, 10)
-        .background {
-            LinearGradient(colors: [CinemaPalette.stage, CinemaPalette.background], startPoint: .top, endPoint: .bottom)
+        .background(alignment: .bottom) {
+            SeasonalBackdrop(placement: .sidebar)
+                .frame(height: 200)
+                .mask { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom) }
         }
-        .overlay(alignment: .trailing) { Rectangle().fill(CinemaPalette.frame).frame(width: 1) }
+        .background {
+            LinearGradient(colors: [season.palette.ink, season.palette.ink.opacity(0.93), season.palette.cloth],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .overlay(alignment: .trailing) { Rectangle().fill(season.palette.metal.opacity(0.34)).frame(width: 1) }
     }
 
     private func toolbar(wide: Bool) -> some View {
@@ -207,8 +219,8 @@ struct CatalogueView: View {
         }
         .padding(.horizontal, wide ? 27 : 16)
         .padding(.vertical, wide ? 11 : 8)
-        .background(CinemaPalette.background)
-        .overlay(alignment: .bottom) { Rectangle().fill(CinemaPalette.line).frame(height: 1) }
+        .background(season.palette.ink)
+        .overlay(alignment: .bottom) { Rectangle().fill(season.palette.metal.opacity(0.28)).frame(height: 1) }
     }
 
     private func navigationButton(_ entry: Destination, vertical: Bool = false) -> some View {
@@ -223,10 +235,10 @@ struct CatalogueView: View {
             .padding(.horizontal, vertical ? 9 : 7)
             .frame(height: vertical ? 37 : 29)
             .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
-            .background(selected ? CinemaPalette.selection : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background(selected ? season.palette.cloth : .clear, in: RoundedRectangle(cornerRadius: 5))
             .overlay(alignment: vertical ? .leading : .bottom) {
                 if selected {
-                    Capsule().fill(CinemaPalette.brass)
+                    Capsule().fill(season.palette.metal)
                         .frame(width: vertical ? 2 : 18, height: vertical ? 17 : 2)
                         .padding(vertical ? .leading : .bottom, 2)
                         .allowsHitTesting(false)

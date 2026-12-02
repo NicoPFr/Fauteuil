@@ -31,6 +31,7 @@ struct CinemaButtonStyle: ButtonStyle {
         let configuration: Configuration
         let prominent: Bool
         @Environment(\.isEnabled) private var enabled
+        @Environment(\.cinemaSeason) private var season
         @State private var hovered = false
 
         var body: some View {
@@ -40,7 +41,7 @@ struct CinemaButtonStyle: ButtonStyle {
                 .frame(minHeight: 39)
                 .background {
                     RoundedRectangle(cornerRadius: 9)
-                        .fill(prominent ? (hovered ? CinemaPalette.copper : CinemaPalette.light) : Color.white.opacity(hovered ? 0.19 : 0.09))
+                        .fill(prominent ? (hovered ? season.palette.metal : season.palette.ribbon) : Color.white.opacity(hovered ? 0.19 : 0.09))
                 }
                 .overlay {
                     if !prominent { RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.line) }
@@ -69,16 +70,24 @@ func sectionHeading(_ title: String) -> some View {
 }
 
 struct TheatreBackdrop: View {
+    @Environment(\.cinemaSeason) private var season
+
     var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .trailing) {
-                CinemaPalette.stage
-                if let curtain = TheatreArtwork.curtain {
-                    Image(nsImage: curtain).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .trailing)
-                        .clipped()
-                    LinearGradient(colors: [CinemaPalette.stage, CinemaPalette.stage.opacity(0.72), .clear],
-                                   startPoint: .leading, endPoint: .trailing)
+        Group {
+            if SeasonImages.image(season) != nil {
+                SeasonalBackdrop(placement: .heading)
+            } else {
+                GeometryReader { geometry in
+                    ZStack {
+                        CinemaPalette.stage
+                        if let curtain = TheatreArtwork.curtain {
+                            Image(nsImage: curtain).resizable().scaledToFill()
+                                .frame(width: geometry.size.width, height: geometry.size.height)
+                                .clipped()
+                            LinearGradient(colors: [CinemaPalette.stage, .clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                        }
+                    }
                 }
             }
         }
@@ -89,25 +98,32 @@ struct TheatreBackdrop: View {
 struct ProgrammeHeader: View {
     let title: String
     var subtitle: String? = nil
+    @Environment(\.cinemaSeason) private var season
+    @Environment(\.catalogueWidth) private var width
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Capsule().fill(CinemaPalette.brass).frame(width: 32, height: 2)
-                .accessibilityHidden(true)
-            Text(title).font(CinemaPalette.display(47)).tracking(-1.7)
-                .lineLimit(2).minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
-            if let subtitle {
-                Text(subtitle).font(.callout).foregroundStyle(CinemaPalette.quiet)
-                    .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 17) {
+            VStack(alignment: .leading, spacing: 8) {
+                Capsule().fill(season.palette.metal).frame(width: 32, height: 2)
+                    .accessibilityHidden(true)
+                Text(title).font(CinemaPalette.display(width < 580 ? 39 : 47)).tracking(-1.7)
+                    .lineLimit(2).minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
+                if let subtitle {
+                    Text(subtitle).font(.callout).foregroundStyle(CinemaPalette.light.opacity(0.86))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            Spacer(minLength: 0)
+            SeasonalSeal(season: season, size: 44)
         }
         .padding(.horizontal, 24).padding(.vertical, 19)
         .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
         .background { TheatreBackdrop() }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay {
-            RoundedRectangle(cornerRadius: 8).strokeBorder(CinemaPalette.frame).allowsHitTesting(false)
+            RoundedRectangle(cornerRadius: 8).strokeBorder(season.palette.metal.opacity(0.52)).allowsHitTesting(false)
         }
+        .overlay { StageOrnaments() }
     }
 }
 
@@ -117,33 +133,38 @@ struct FilmFeature<Caption: View>: View {
     let width: CGFloat
     let pictureHeight: CGFloat
     @ViewBuilder let caption: () -> Caption
+    @Environment(\.cinemaSeason) private var season
 
     private var wide: Bool { width >= 820 }
 
     var body: some View {
         Group {
             if wide {
+                let captionWidth = width * 0.47
                 HStack(spacing: 0) {
-                    copy.frame(width: width * 0.47)
-                    picture.frame(height: pictureHeight)
+                    copy(minimumHeight: pictureHeight).frame(width: captionWidth)
+                    Color.clear.frame(width: width - captionWidth).accessibilityHidden(true)
                 }
+                .background(alignment: .trailing) { picture.frame(width: width - captionWidth) }
             } else {
                 VStack(spacing: 0) {
                     picture.frame(height: min(pictureHeight, width * 0.48))
-                    copy
+                    copy(minimumHeight: 0)
                 }
             }
         }
-        .background(CinemaPalette.stage)
+        .background(season.palette.ink)
         .clipShape(RoundedRectangle(cornerRadius: 9))
         .overlay {
-            RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.frame).allowsHitTesting(false)
+            RoundedRectangle(cornerRadius: 9).strokeBorder(season.palette.metal.opacity(0.42)).allowsHitTesting(false)
         }
     }
 
-    private var copy: some View {
+    private func copy(minimumHeight: CGFloat) -> some View {
         caption().frame(maxWidth: .infinity, alignment: .leading)
             .padding(wide ? 26 : 19)
+            .frame(minHeight: minimumHeight)
+            .background { SeasonalBackdrop(placement: .caption) }
     }
 
     private var picture: some View {
@@ -163,6 +184,7 @@ struct Cover: View {
     @State private var loaded: NSImage?
     @State private var loadedURL: URL?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cinemaSeason) private var season
 
     var body: some View {
         let url = api.url(for: path)
@@ -172,9 +194,8 @@ struct Cover: View {
                     Image(nsImage: image).resizable().scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height)
                 } else {
-                    LinearGradient(colors: [CinemaPalette.velvet, CinemaPalette.panel], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    Image(systemName: "film").font(.system(size: 26, weight: .ultraLight))
-                        .foregroundStyle(CinemaPalette.copper.opacity(0.45))
+                    SeasonalBackdrop(placement: .thumbnail)
+                    SeasonalSeal(season: season, size: min(45, geometry.size.height * 0.58))
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)

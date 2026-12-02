@@ -6,7 +6,8 @@ struct CinemaInvitation<Actions: View>: View {
     let title: String
     let subtitle: String
     @ViewBuilder let actions: () -> Actions
-    private let ink = Color(red: 0.11, green: 0.060, blue: 0.067)
+    @Environment(\.cinemaSeason) private var season
+    private var ink: Color { season.palette.ink }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -22,13 +23,13 @@ struct CinemaInvitation<Actions: View>: View {
         .background(ink)
         .clipShape(RoundedRectangle(cornerRadius: 13))
         .overlay {
-            RoundedRectangle(cornerRadius: 13).strokeBorder(CinemaPalette.line).allowsHitTesting(false)
+            RoundedRectangle(cornerRadius: 13).strokeBorder(season.palette.metal.opacity(0.52)).allowsHitTesting(false)
         }
     }
 
     private var copy: some View {
         VStack(alignment: .leading, spacing: 15) {
-            Rectangle().fill(CinemaPalette.copper).frame(width: 38, height: 2)
+            Rectangle().fill(season.palette.metal).frame(width: 38, height: 2)
                 .accessibilityHidden(true)
             Text(title)
                 .font(CinemaPalette.display(45)).tracking(-1.9)
@@ -43,18 +44,23 @@ struct CinemaInvitation<Actions: View>: View {
     }
 
     private var artwork: some View {
-        GeometryReader { geometry in
-            ZStack {
-                if let still = LobbyArtwork.image {
-                    Image(nsImage: still).resizable().scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                } else {
-                    LinearGradient(colors: [CinemaPalette.velvet, ink], startPoint: .topTrailing, endPoint: .bottomLeading)
+        Group {
+            if SeasonImages.image(season) != nil {
+                SeasonalBackdrop(placement: .lobby, animated: true)
+            } else {
+                GeometryReader { geometry in
+                    if let still = LobbyArtwork.image {
+                        Image(nsImage: still).resizable().scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                    } else {
+                        LinearGradient(colors: [season.palette.cloth, ink], startPoint: .topTrailing, endPoint: .bottomLeading)
+                    }
                 }
-                LinearGradient(colors: [ink.opacity(0.35), .clear], startPoint: .leading, endPoint: .center)
             }
-            .clipped()
         }
+        .overlay { StageOrnaments() }
+        .overlay(alignment: .topTrailing) { SeasonalSeal(season: season, size: 50).padding(18) }
         .accessibilityHidden(true)
     }
 }

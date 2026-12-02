@@ -7,6 +7,7 @@ struct FeaturedView: View {
     let windowHeight: CGFloat
     @State private var selected: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cinemaSeason) private var season
 
     private var wide: Bool { width >= 830 }
     private var pictureHeight: CGFloat { min(380, max(260, windowHeight * 0.43)) }
@@ -15,10 +16,12 @@ struct FeaturedView: View {
         if let video = videos.first(where: { $0.id == selected }) ?? videos.first {
             VStack(alignment: .leading, spacing: 0) {
                 if wide {
+                    let captionWidth = min(440, width * 0.40)
                     HStack(spacing: 0) {
-                        caption(video).frame(width: min(440, width * 0.40))
-                        still(video).frame(height: pictureHeight)
+                        caption(video, minimumHeight: pictureHeight).frame(width: captionWidth)
+                        Color.clear.frame(width: width - captionWidth).accessibilityHidden(true)
                     }
+                    .background(alignment: .trailing) { still(video).frame(width: width - captionWidth) }
                 } else {
                     VStack(alignment: .leading, spacing: 0) {
                         still(video).frame(height: min(260, max(160, width * 0.40)))
@@ -26,13 +29,13 @@ struct FeaturedView: View {
                     }
                 }
                 if videos.count > 1 {
-                    Rectangle().fill(CinemaPalette.line).frame(height: 1)
+                    Rectangle().fill(season.palette.metal.opacity(0.35)).frame(height: 1)
                     chooser(active: video.id).padding(.horizontal, 22).padding(.vertical, 10)
                 }
             }
-            .background(CinemaPalette.stage)
+            .background(season.palette.ink)
             .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.frame).allowsHitTesting(false) }
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(season.palette.metal.opacity(0.54)).allowsHitTesting(false) }
             .task(id: video.id) { await model.api.warmPlayback(for: video) }
         }
     }
@@ -43,15 +46,18 @@ struct FeaturedView: View {
             .transition(.opacity)
     }
 
-    private func caption(_ video: Video) -> some View {
+    private func caption(_ video: Video, minimumHeight: CGFloat = 0) -> some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 9) {
                 Rectangle().frame(width: 24, height: 1)
+                    .accessibilityHidden(true)
                 Text(video.viewingState == .inProgress ? "Reprendre la lecture" : "À l’affiche")
                     .textCase(.uppercase)
                     .font(.system(size: 11, weight: .semibold)).tracking(2.0)
+                Spacer(minLength: 2)
+                SeasonalSeal(season: season, size: wide ? 39 : 30)
             }
-            .foregroundStyle(CinemaPalette.copper)
+            .foregroundStyle(season.palette.ribbon)
             Text(video.title)
                 .font(CinemaPalette.display(wide ? 51 : 41))
                 .tracking(-1.5).lineLimit(3).minimumScaleFactor(0.70)
@@ -73,6 +79,9 @@ struct FeaturedView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(wide ? 30 : 20)
+        .frame(minHeight: minimumHeight)
+        .background { SeasonalBackdrop(placement: .caption, animated: true) }
+        .overlay { StageOrnaments() }
     }
 
     private func chooser(active id: String) -> some View {
@@ -86,11 +95,11 @@ struct FeaturedView: View {
                             .frame(width: 61, height: 36)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                             .overlay {
-                                RoundedRectangle(cornerRadius: 4).strokeBorder(video.id == id ? CinemaPalette.copper : .white.opacity(0.4),
+                                RoundedRectangle(cornerRadius: 4).strokeBorder(video.id == id ? season.palette.ribbon : .white.opacity(0.4),
                                                                                 lineWidth: video.id == id ? 2 : 1)
                             }
                     } else {
-                        Capsule().fill(video.id == id ? CinemaPalette.copper : .white.opacity(0.36))
+                        Capsule().fill(video.id == id ? season.palette.ribbon : .white.opacity(0.36))
                             .frame(width: video.id == id ? 19 : 7, height: 5)
                             .frame(width: 25, height: 22)
                             .contentShape(Rectangle())

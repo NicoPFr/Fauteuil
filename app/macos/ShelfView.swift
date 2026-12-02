@@ -19,6 +19,7 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     @Namespace private var railSpace
     @Environment(\.catalogueWidth) private var viewport
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.cinemaSeason) private var season
 
     private let spacing: CGFloat = 12
     private var stride: CGFloat { cardWidth + spacing }
@@ -29,8 +30,8 @@ struct Shelf<Item: Identifiable, Card: View>: View {
             ScrollViewReader { scroll in
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 12) {
-                        sectionHeading(title)
-                        Rectangle().fill(CinemaPalette.frame)
+                        sectionHeading(title).lineLimit(2).layoutPriority(1)
+                        Rectangle().fill(season.palette.metal.opacity(0.34))
                             .frame(height: 1).frame(maxWidth: .infinity)
                             .accessibilityHidden(true)
                         if let browse {
@@ -117,6 +118,7 @@ struct CoverButton: View {
     let action: () -> Void
     @State private var hovering = false
     @Environment(\.libraryList) private var list
+    @Environment(\.cinemaSeason) private var season
 
     var body: some View {
         Button(action: action) {
@@ -166,7 +168,8 @@ struct CoverButton: View {
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                         .overlay {
                             RoundedRectangle(cornerRadius: 5)
-                                .strokeBorder(hovering ? CinemaPalette.copper : CinemaPalette.frame, lineWidth: hovering ? 2 : 1)
+                                .strokeBorder(hovering ? season.palette.ribbon : season.palette.metal.opacity(0.27),
+                                              lineWidth: hovering ? 2 : 1)
                         }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(CinemaPalette.light).lineLimit(2)

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @State private var profileName = ""
     @State private var playlistURL = ""
     @State private var googleSetup = false
+    @AppStorage(CinemaAtmosphere.soundSetting) private var seasonalEntranceSound = true
 
     var body: some View {
         VStack(spacing: 13) {
@@ -53,6 +54,9 @@ struct SettingsView: View {
                             Text(speed.formatted() + "×").tag(speed)
                         }
                     }
+                }
+                Section("Son de l’application") {
+                    Toggle("Son d’accueil", isOn: $seasonalEntranceSound)
                 }
                 Section("Compte Google") {
                     GoogleAccountSummary(model: model, configure: { googleSetup = true })

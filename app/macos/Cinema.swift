@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 @MainActor
 final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var window: NSWindow?
-    private var hosting: NSHostingView<CatalogueView>?
+    private var hosting: NSHostingView<CinemaSeasonWindow>?
+    private let atmosphere = CinemaAtmosphere()
     private var server: Process?
     private var keyboardMonitor: Any?
     private var episodeChecks: Task<Void, Never>?
@@ -27,6 +28,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.terminate(nil)
             return
         }
+        atmosphere.advanceCalendar(forceIcon: true)
         makeWindow()
         do {
             let process = try launchServer()
@@ -59,7 +61,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
         window.delegate = self
-        let hosting = NSHostingView(rootView: CatalogueView(model: model))
+        let hosting = NSHostingView(rootView: CinemaSeasonWindow(model: model, atmosphere: atmosphere))
         window.contentView = hosting
         self.window = window
         self.hosting = hosting
@@ -166,7 +168,15 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
+        atmosphere.advanceCalendar()
+        if window?.isKeyWindow == true, model.playerVideo == nil { atmosphere.playEntrance() }
         if ready, [.home, .subscriptions].contains(model.destination) { model.refreshFeed() }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) { atmosphere.stopSound() }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if model.playerVideo == nil { atmosphere.playEntrance() }
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) { model.fullScreenTransitioning = true }

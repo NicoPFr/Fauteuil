@@ -10,6 +10,7 @@ struct NativeSmoke {
         app.setActivationPolicy(.prohibited)
         Task {
             do {
+                try testSeasonCalendar()
                 try await testWindowedControls()
                 try await run()
                 print("PASS: native catalogue, search, AVKit playback, keyboard controls, return and saved position")
@@ -24,6 +25,29 @@ struct NativeSmoke {
 
     private static func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
         if !condition() { throw CatalogueAPI.Failure(text: reason) }
+    }
+
+    private static func testSeasonCalendar() throws {
+        let iso = ISO8601DateFormatter()
+        let paris = TimeZone(identifier: "Europe/Paris")!
+        let dates: [(String, CinemaSeason)] = [
+            ("2026-11-30T23:15:00Z", .noel),
+            ("2026-12-27T14:00:00Z", .reveillon),
+            ("2027-01-03T22:59:00Z", .reveillon),
+            ("2027-01-03T23:00:00Z", .hiver),
+            ("2026-03-26T14:00:00Z", .printemps),
+            ("2026-04-05T14:00:00Z", .paques),
+            ("2027-03-28T14:00:00Z", .paques),
+            ("2026-06-21T14:00:00Z", .musique),
+            ("2026-07-14T14:00:00Z", .ete),
+            ("2026-10-04T14:00:00Z", .automne),
+            ("2026-10-31T14:00:00Z", .halloween),
+            ("2026-11-03T14:00:00Z", .automne),
+        ]
+        for (text, expected) in dates {
+            let date = iso.date(from: text)!
+            try require(CinemaSeason.forDate(date, timeZone: paris) == expected, "Saison incorrecte le \(text).")
+        }
     }
 
     private static func videoSurface(in view: NSView) -> VideoSurface? {
