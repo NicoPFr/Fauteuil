@@ -497,8 +497,8 @@ def progressive_source(video_id, start=0, wait_for_file=False):
                 ]
             buffered = min(sum(float(n) for n in re.findall(r"#EXTINF:([0-9.]+)", path.read_text()))
                            for path in playlists)
-            # Start as soon as one segment covers the requested position.
-            if buffered <= start and buffered < state["duration"]:
+            # Keep the initial seek away from the growing edge of the slowest rendition.
+            if buffered < min(start + 2.25, state["duration"]):
                 continue
             return {
                 "ok": True,

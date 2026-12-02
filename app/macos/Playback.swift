@@ -25,6 +25,7 @@ final class Playback: ObservableObject {
     @Published private(set) var captionTracks: [AVMediaSelectionOption] = []
 
     private let api: CatalogueAPI
+    private let makeStartupOutput: () -> AVPlayerItemVideoOutput
     private var periodic: Any?
     private var completion: NSObjectProtocol?
     private var failedCompletion: NSObjectProtocol?
@@ -35,6 +36,7 @@ final class Playback: ObservableObject {
     private var writes: Task<Void, Never>?
     private var switching: Task<Void, Never>?
     private var startupDeadline: Task<Void, Never>?
+    private var progressiveStart: ProgressiveStart?
     private weak var interruptedItem: AVPlayerItem?
     private var autoplay: Task<Void, Never>?
     private var nextQuery: [String: String] = [:]
@@ -46,7 +48,15 @@ final class Playback: ObservableObject {
     private var chosenAudioLanguage: String?
     private var captionGroup: AVMediaSelectionGroup?
     private var checkpoint: Double = 0
-    private var preferredSpeed: Float = 1
+
+    private struct ProgressiveStart {
+        let output: AVPlayerItemVideoOutput
+        var target: Double
+        var seeking = true
+        var retried = false
+        var firstFrame: CMTime?
+        var advancingSince: ContinuousClock.Instant?
+    }
 
     private struct Session {
         let video: Video
@@ -58,8 +68,11 @@ final class Playback: ObservableObject {
 
     var onNext: ((Video) -> Void)?
 
-    init(api: CatalogueAPI) {
+    init(api: CatalogueAPI, makeStartupOutput: @escaping () -> AVPlayerItemVideoOutput = {
+        AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
+    }) {
         self.api = api
+        self.makeStartupOutput = makeStartupOutput
         player.actionAtItemEnd = .pause
     }
 
@@ -67,7 +80,7 @@ final class Playback: ObservableObject {
         reset()
         let session = Session(video: video, source: source, playlist: playlist, start: start, autoNext: preferences.autoplay)
         active = session
-        preferredSpeed = preferences.speed
+        player.defaultRate = preferences.speed
         let revision = sequence
         var query = ["id": source.id ?? video.id]
         if let playlist {
@@ -86,8 +99,12 @@ final class Playback: ObservableObject {
         checkpoint = start
         periodic = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] _ in
             Task { @MainActor in
-                guard let self, self.sequence == revision, !self.finished, self.startupDeadline == nil,
+                guard let self, self.sequence == revision, !self.finished,
                       let item = self.player.currentItem, self.interruptedItem !== item else { return }
+                if self.startupDeadline != nil {
+                    self.checkProgressiveStart(item, revision: revision)
+                    guard self.startupDeadline == nil else { return }
+                }
                 // A queued event may still describe the live edge before the initial seek.
                 let seconds = self.player.currentTime().seconds
                 self.updateTimeline(seconds)
@@ -102,16 +119,13 @@ final class Playback: ObservableObject {
             }
         }
         controlObservation = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-            let status = player.timeControlStatus
             let item = player.currentItem
             Task { @MainActor in
                 guard let self, self.sequence == revision, self.player.currentItem === item else { return }
-                self.playing = status == .playing
-                if self.playing {
-                    self.hasStarted = true
-                    self.startupDeadline?.cancel()
-                    self.startupDeadline = nil
-                }
+                let status = self.player.timeControlStatus
+                if status == .playing, self.progressiveStart == nil, let item,
+                   self.interruptedItem !== item, self.startupDeadline != nil { self.finishStartup(item) }
+                self.playing = status == .playing && self.startupDeadline == nil && !self.finished
                 self.waiting = status == .waitingToPlayAtSpecifiedRate
                     || self.startupDeadline != nil
                     || (item != nil && self.interruptedItem === item && self.switching != nil)
@@ -124,6 +138,13 @@ final class Playback: ObservableObject {
         if let failedCompletion { NotificationCenter.default.removeObserver(failedCompletion) }
         observation?.invalidate()
         let item = AVPlayerItem(url: url)
+        if progressive {
+            let output = makeStartupOutput()
+            item.add(output)
+            progressiveStart = ProgressiveStart(output: output, target: start)
+            item.preferredForwardBufferDuration = 1.5
+        }
+        player.automaticallyWaitsToMinimizeStalling = progressive
         player.replaceCurrentItem(with: item)
         waiting = true
         startupDeadline?.cancel()
@@ -152,7 +173,11 @@ final class Playback: ObservableObject {
                 switch status {
                 case .readyToPlay:
                     self.updateTimeline(start)
-                    self.loadTracks(item, revision: revision)
+                    let tracks = self.loadTracks(item, revision: revision)
+                    // Set the default audio rendition before the initial HLS seek.
+                    if progressive { await tracks.value }
+                    guard self.sequence == revision, self.player.currentItem === item,
+                          self.interruptedItem !== item else { return }
                     // An event playlist can otherwise open at its live edge, past the first frame.
                     if start > 0 || progressive {
                         let duration = item.duration.seconds
@@ -166,10 +191,12 @@ final class Playback: ObservableObject {
                             self.recoverStream(item, from: start)
                             return
                         }
+                        self.progressiveStart?.target = target
                     }
                     guard self.sequence == revision, self.player.currentItem === item,
                           self.interruptedItem !== item else { return }
-                    self.player.playImmediately(atRate: self.preferredSpeed)
+                    self.progressiveStart?.seeking = false
+                    self.player.play()
                 case .failed:
                     self.recoverStream(item, from: start)
                 default: break
@@ -178,20 +205,82 @@ final class Playback: ObservableObject {
         }
     }
 
+    private func checkProgressiveStart(_ item: AVPlayerItem, revision: UUID) {
+        guard var startup = progressiveStart, !startup.seeking else { return }
+        guard player.timeControlStatus == .playing else {
+            progressiveStart?.advancingSince = nil
+            return
+        }
+        let presentation = startup.output.itemTime(forHostTime: CACurrentMediaTime())
+        if presentation.isNumeric, startup.output.hasNewPixelBuffer(forItemTime: presentation) {
+            var displayed = CMTime.invalid
+            if startup.output.copyPixelBuffer(forItemTime: presentation, itemTimeForDisplay: &displayed) != nil,
+               displayed.isNumeric {
+                if let first = startup.firstFrame, displayed > first {
+                    finishStartup(item)
+                    return
+                }
+                startup.firstFrame = displayed
+            }
+        }
+        let now = ContinuousClock.now
+        let advancingSince = startup.advancingSince ?? now
+        startup.advancingSince = advancingSince
+        progressiveStart = startup
+        guard !startup.retried, now - advancingSince >= .milliseconds(1250) else { return }
+
+        // A running playhead can still be displaying only the initial frame. Re-prime it once.
+        progressiveStart?.retried = true
+        progressiveStart?.seeking = true
+        progressiveStart?.firstFrame = nil
+        progressiveStart?.advancingSince = nil
+        player.pause()
+        let target = startup.target
+        Task { [weak self, weak item] in
+            guard let self, let item else { return }
+            let positioned = await player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
+                                              toleranceBefore: .zero, toleranceAfter: .zero)
+            guard sequence == revision, player.currentItem === item, interruptedItem !== item else { return }
+            if positioned {
+                progressiveStart?.seeking = false
+                player.play()
+            } else {
+                recoverStream(item, from: target)
+            }
+        }
+    }
+
+    private func finishStartup(_ item: AVPlayerItem) {
+        stopFrameCheck()
+        item.preferredForwardBufferDuration = 0
+        startupDeadline?.cancel()
+        startupDeadline = nil
+        hasStarted = true
+        playing = player.timeControlStatus == .playing
+        waiting = player.timeControlStatus == .waitingToPlayAtSpecifiedRate
+    }
+
+    private func stopFrameCheck() {
+        if let output = progressiveStart?.output { player.currentItem?.remove(output) }
+        progressiveStart = nil
+    }
+
     private func recoverStream(_ item: AVPlayerItem, from minimumStart: Double,
                                message: String = "La vidéo ne peut pas être lue. Réessaie depuis sa fiche.") {
         // A failing item can report both a status change and an end-of-playback error.
         guard interruptedItem !== item else { return }
         interruptedItem = item
+        stopFrameCheck()
         startupDeadline?.cancel()
         startupDeadline = nil
         item.cancelPendingSeeks()
+        player.pause()
         guard let active, active.source.progressive == true, switching == nil else {
             waiting = false
             error = message
             return
         }
-        let position = player.currentTime().seconds
+        let position = hasStarted ? player.currentTime().seconds : checkpoint
         let start = position.isFinite ? max(minimumStart, position) : minimumStart
         waiting = true
         let revision = sequence
@@ -240,7 +329,7 @@ final class Playback: ObservableObject {
     func togglePlayback() {
         guard player.currentItem?.status == .readyToPlay, startupDeadline == nil, !finished else { return }
         if player.rate != 0 || player.timeControlStatus == .waitingToPlayAtSpecifiedRate { player.pause() }
-        else { player.playImmediately(atRate: preferredSpeed) }
+        else { player.play() }
     }
 
     func seek(_ seconds: Double) async {
@@ -279,9 +368,9 @@ final class Playback: ObservableObject {
         if seconds.isFinite && position != seconds { position = seconds }
     }
 
-    private func loadTracks(_ item: AVPlayerItem, revision: UUID) {
+    private func loadTracks(_ item: AVPlayerItem, revision: UUID) -> Task<Void, Never> {
         trackLoad?.cancel()
-        trackLoad = Task {
+        let task = Task {
             async let audio = try? item.asset.loadMediaSelectionGroup(for: .audible)
             async let captions = try? item.asset.loadMediaSelectionGroup(for: .legible)
             let (audible, legible) = await (audio, captions)
@@ -294,9 +383,12 @@ final class Playback: ObservableObject {
                 let choice = chosenAudioLanguage.flatMap { language in
                     audible.options.first { $0.extendedLanguageTag == language }
                 }
-                if let option = choice ?? audible.defaultOption { item.select(option, in: audible) }
+                if let option = choice ?? audible.defaultOption,
+                   item.currentMediaSelection.selectedMediaOption(in: audible) != option { item.select(option, in: audible) }
             }
         }
+        trackLoad = task
+        return task
     }
 
     func isTrackSelected(_ track: AVMediaSelectionOption, captions: Bool) -> Bool {
@@ -421,6 +513,7 @@ final class Playback: ObservableObject {
         switching = nil
         startupDeadline?.cancel()
         startupDeadline = nil
+        stopFrameCheck()
         player.currentItem?.cancelPendingSeeks()
         if let periodic { player.removeTimeObserver(periodic) }
         periodic = nil

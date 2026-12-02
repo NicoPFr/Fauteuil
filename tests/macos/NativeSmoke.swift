@@ -15,7 +15,7 @@ struct NativeSmoke {
                 try testOrangeTVNavigation()
                 try await testWindowedControls()
                 try await run()
-                print("PASS: native catalogue, opening clip, AVKit playback, keyboard controls, return and saved position")
+                print("PASS: native catalogue, opening clip, AVKit startup recovery, keyboard controls, return and saved position")
                 exit(0)
             } catch {
                 FileHandle.standardError.write(Data(("FAIL: " + String(describing: error) + "\n").utf8))
@@ -106,6 +106,50 @@ struct NativeSmoke {
             try require(clock.now < deadline, description)
             try await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private final class WithheldStartupFrames: AVPlayerItemVideoOutput, @unchecked Sendable {
+        private let lock = NSLock()
+        private var withheld = true
+
+        func releaseFrames() { lock.withLock { withheld = false } }
+
+        override func hasNewPixelBuffer(forItemTime itemTime: CMTime) -> Bool {
+            lock.withLock { !withheld } && super.hasNewPixelBuffer(forItemTime: itemTime)
+        }
+    }
+
+    private static func testAutomaticStartupRecovery(_ api: CatalogueAPI) async throws {
+        let output = WithheldStartupFrames(pixelBufferAttributes: nil)
+        let playback = Playback(api: api, makeStartupOutput: { output })
+        playback.setVolume(0)
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 225)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = VideoSurface(player: playback.player)
+        let id = "abcdefghijk"
+        let video = try JSONDecoder().decode(Video.self, from: Data("{\"id\":\"\(id)\",\"title\":\"Vidéo HLS\"}".utf8))
+        let source = PlaybackSource(id: id, path: "/unavailable/fixture.mp4",
+                                    mediaUrl: "/api/stream/0123456789abcdef/index.m3u8", duration: 25, progressive: true)
+        let start = 5.4
+        playback.open(video, source: source, start: start, playlist: nil,
+                      preferences: PlaybackPreferences(autoplay: false, speed: 1))
+        var furthest = start
+        try await until("Le lecteur ne se repositionne pas lorsque l’horloge avance sans nouvelles images.") {
+            let position = playback.player.currentTime().seconds
+            guard position.isFinite else { return false }
+            furthest = max(furthest, position)
+            return furthest > start + 0.8 && abs(position - start) < 0.35
+        }
+        try require(!playback.hasStarted && playback.waiting && playback.position <= start + 0.2,
+                    "Un démarrage figé ne doit pas faire avancer la position affichée.")
+        output.releaseFrames()
+        try await until("Le flux doit démarrer après le repositionnement, sans interaction.") {
+            playback.hasStarted && playback.playing && playback.position > start + 0.15
+        }
+        try require(playback.error == nil && playback.audioTracks.count == 2,
+                    "Le démarrage du flux doit conserver les pistes audio.")
+        await playback.close()
+        window.orderOut(nil)
     }
 
     private static func testWindowedControls() async throws {
@@ -202,6 +246,7 @@ struct NativeSmoke {
         let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
         let health: APIReply = try await api.get("api/health")
         try require(health.ok == true, "Le lancement natif n’atteint pas le service local.")
+        try await testAutomaticStartupRecovery(api)
         let (_, root) = try await api.session.data(from: api.origin)
         try require((root as? HTTPURLResponse)?.statusCode == 404, "La version native sert une interface web.")
         let model = CatalogueModel(api: api)

@@ -18,6 +18,15 @@ ffmpeg -nostdin -loglevel error -f lavfi -i color=red:s=160x90:r=12 -t 45 -c:v l
 cp "$season/Épisode 1.mp4" "$season/Épisode 2.mp4"
 cp "$season/Épisode 1.mp4" "$CINEMA_MOVIES_DIR/Un autre film.mp4"
 printf 'WEBVTT\n\n00:00:05.000 --> 00:00:20.000\nSous-titre de test.\n' > "$season/Épisode 1.fr.vtt"
+stream="$CINEMA_DATA_DIR/À regarder/0123456789abcdef/stream"
+mkdir -p "$stream"
+ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=s=192x108:r=12 \
+  -f lavfi -i sine=sample_rate=48000 -f lavfi -i sine=frequency=660:sample_rate=48000 \
+  -t 25 -map 0:v:0 -map 1:a:0 -map 2:a:0 -c:v libx264 -pix_fmt yuv420p -g 24 -sc_threshold 0 -c:a aac \
+  -f hls -hls_time 2 -hls_playlist_type event -hls_segment_type fmp4 -hls_flags temp_file \
+  -hls_fmp4_init_filename init_%v.mp4 -hls_segment_filename "$stream/segment_%v_%06d.m4s" \
+  -var_stream_map 'v:0,agroup:sound,name:video a:0,agroup:sound,language:jpn,default:yes,name:a0 a:1,agroup:sound,language:fra,default:no,name:a1' \
+  -master_pl_name index.m3u8 "$stream/rendition_%v.m3u8"
 PYTHONPATH=app python3 - "$scratch/port" <<'PY' &
 import sys
 import time
@@ -25,7 +34,7 @@ from pathlib import Path
 
 from fauteuil import config
 from fauteuil.http.server import GatewayHandler, GatewayServer
-from fauteuil.storage.database import initialize
+from fauteuil.storage.database import connect, initialize
 
 def play(handler, data):
     # Keep the source pending long enough to exercise the actual opening clip.
@@ -35,6 +44,9 @@ def play(handler, data):
 GatewayHandler.POST_ROUTES["/api/play"] = play
 config.configure_tools()
 initialize()
+with connect() as db:
+    db.execute("insert into temporary_downloads(id,path,created) values(?,?,?)",
+               ("abcdefghijk", str(config.DOWNLOAD_ROOT / "0123456789abcdef" / "fixture.mp4"), time.time()))
 with GatewayServer(("127.0.0.1", 0)) as server:
     Path(sys.argv[1]).write_text(str(server.server_port))
     server.serve_forever()

@@ -8,10 +8,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from fauteuil.downloads import startup
+from fauteuil.downloads import jobs, startup
 
 
 class QuietServer(http.server.SimpleHTTPRequestHandler):
@@ -20,6 +21,32 @@ class QuietServer(http.server.SimpleHTTPRequestHandler):
 
 
 class ProgressiveDownloadTest(unittest.TestCase):
+    def test_seek_starts_after_slowest_audio_rendition_has_headroom(self):
+        ident = "abcdefghijk"
+        with tempfile.TemporaryDirectory() as directory:
+            stage = Path(directory)
+            folder = stage / "stream"
+            folder.mkdir()
+            (stage / ".cinema-stream.json").write_text(json.dumps({
+                "duration": 20, "path": str(stage / "film.mp4"), "audio_tracks": 2,
+            }))
+            (folder / "index.m3u8").touch()
+            for rendition, segments in (("video", 4), ("a0", 4), ("a1", 3)):
+                (folder / f"rendition_{rendition}.m3u8").write_text("#EXTINF:2.0,\n" * segments)
+            def wait(_timeout):
+                if event.wait.call_count == 2:
+                    (folder / "rendition_a1.m3u8").write_text("#EXTINF:2.0,\n" * 4)
+                self.assertLessEqual(event.wait.call_count, 2)
+                return False
+            event = Mock(**{"is_set.return_value": False, "wait.side_effect": wait})
+            state = SimpleNamespace(lock=threading.Lock(), closing=threading.Event(), active={ident: stage},
+                                    playback={ident: {"event": event}})
+            with (patch.object(jobs, "registry", state), patch.object(jobs, "local_youtube_file", return_value=None),
+                  patch.object(jobs, "managed_downloads", return_value=iter(()))):
+                source = jobs.progressive_source(ident, start=5.5)
+            self.assertTrue(source["progressive"])
+            self.assertEqual(event.wait.call_count, 2)
+
     def test_fiche_and_playback_share_one_extraction_without_disclosing_stream_urls(self):
         ident = "abcdefghijk"
         raw = json.dumps({
