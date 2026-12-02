@@ -207,9 +207,7 @@ struct PlayerScreen: View {
             Color.black
             NativeVideoView(player: playback.player)
             if opening {
-                ArtworkBackdrop(api: model.api, artwork: video.thumbnail, wide: false)
-                Color.black.opacity(0.5).allowsHitTesting(false)
-                ProgressView().controlSize(.large).accessibilityLabel("Ouverture de la vidéo")
+                PlaybackIntro().allowsHitTesting(false)
                 Color.clear.overlay(alignment: .topLeading) {
                     Button { Task { await model.closePlayer() } } label: {
                         Image(systemName: "chevron.left").frame(width: 36, height: 36)

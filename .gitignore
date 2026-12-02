@@ -17,6 +17,7 @@ token*.json
 *.pem
 *.key
 *.mp4
+!branding/ouverture-fauteuil.mp4
 *.m4v
 *.mov
 *.m4a

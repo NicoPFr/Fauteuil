@@ -14,7 +14,7 @@ struct NativeSmoke {
                 try testRankedProgramme()
                 try await testWindowedControls()
                 try await run()
-                print("PASS: native catalogue, search, AVKit playback, keyboard controls, return and saved position")
+                print("PASS: native catalogue, opening clip, AVKit playback, keyboard controls, return and saved position")
                 exit(0)
             } catch {
                 FileHandle.standardError.write(Data(("FAIL: " + String(describing: error) + "\n").utf8))
@@ -70,9 +70,9 @@ struct NativeSmoke {
                     "Les tendances doivent conserver l’ordre publié par YouTube.")
     }
 
-    private static func videoSurface(in view: NSView) -> VideoSurface? {
-        if let surface = view as? VideoSurface { return surface }
-        return view.subviews.lazy.compactMap { videoSurface(in: $0) }.first
+    private static func videoSurface(in view: NSView, matching: @escaping (VideoSurface) -> Bool = { _ in true }) -> VideoSurface? {
+        if let surface = view as? VideoSurface, matching(surface) { return surface }
+        return view.subviews.lazy.compactMap { videoSurface(in: $0, matching: matching) }.first
     }
 
     private static func until(_ description: String, _ check: () -> Bool) async throws {
@@ -250,13 +250,28 @@ struct NativeSmoke {
         model.play(video, from: 7)
         try require(model.playerVideo?.id == video.id && model.openingVideo?.id == video.id,
                     "Le clic doit ouvrir le lecteur avant que la source HTTP soit disponible.")
+        func introPlayer() -> AVPlayer? {
+            window.layoutIfNeeded()
+            return videoSurface(in: view) { $0.videoLayer.player !== model.playback.player }?.videoLayer.player
+        }
+        try await until("Le générique ne se lance pas pendant l’attente.") {
+            introPlayer()?.timeControlStatus == .playing
+        }
+        guard let intro = introPlayer() else { throw CatalogueAPI.Failure(text: "Générique introuvable.") }
+        try require(intro.isMuted && model.openingVideo != nil, "Le générique doit être silencieux et réservé à l’attente.")
+        try await until("Le générique doit s’arrêter à sa dernière image si l’attente se prolonge.") {
+            intro.currentTime().seconds > 2.3 && intro.rate == 0
+        }
         try await until("AVKit n’a pas lu le fichier HTTP local à la position demandée.") {
             model.playback.player.currentTime().seconds > 7.1 || model.failure != nil || model.playback.error != nil
         }
         try require(model.failure == nil && model.playback.error == nil && model.playing?.id == video.id,
                     model.failure ?? model.playback.error ?? "La vidéo n’est pas ouverte.")
         try require(model.openingVideo == nil && model.playback.hasStarted,
-                    "La vignette d’attente doit disparaître au début de la lecture.")
+                    "Le générique doit disparaître au début de la lecture.")
+        try await until("Le générique doit libérer son lecteur après le démarrage du film.") {
+            introPlayer() == nil && intro.currentItem == nil
+        }
         try await until("Le fichier de sous-titres n’est pas disponible.") { model.playback.hasSidecar }
         model.playback.toggleSubtitles()
         try require(model.playback.subtitle == "Sous-titre de test.", "Le lecteur ne synchronise pas les sous-titres.")
@@ -320,6 +335,16 @@ struct NativeSmoke {
         try require(model.playing == nil && model.detail?.id == video.id, "Quitter le lecteur doit revenir à la fiche.")
         let refreshed: Video = try await api.get("api/details", query: ["id": video.id])
         try require((refreshed.progress?.current ?? 0) >= 11, "La position AVKit n’a pas été enregistrée.")
+        model.play(video, from: 8)
+        try await until("Le générique ne se lance pas à la seconde ouverture.") { introPlayer() != nil }
+        let cancelledIntro = introPlayer()
+        await model.closePlayer()
+        try await until("Le retour à la fiche doit libérer le générique.") {
+            introPlayer() == nil && cancelledIntro?.currentItem == nil
+        }
+        try await Task.sleep(for: .seconds(1.6))
+        try require(model.detail?.id == video.id && model.playerVideo == nil,
+                    "La vidéo ne doit pas se rouvrir après une annulation.")
         try require(model.localSearchMatches("serie + demo").count == 2, "La recherche instantanée doit retrouver les deux épisodes.")
         try require(Video.suggestedEpisode(in: model.library)?.id == video.id, "La fiche de série doit reprendre l’épisode en cours.")
         model.play(video, from: 45.2)
