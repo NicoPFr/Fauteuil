@@ -20,9 +20,8 @@ struct RankedProgramme {
         return videos.count == 10 ? "Top 10 YouTube en France" : "Tendances YouTube en France"
     }
 
-    var context: String {
-        fromSubscriptions ? "Vues publiques des dernières vidéos de tes chaînes"
-            : "Sélection YouTube · Musique, cinéma et jeux vidéo"
+    var context: String? {
+        fromSubscriptions ? nil : "Sélection YouTube · Musique, cinéma et jeux vidéo"
     }
 }
 
@@ -36,37 +35,43 @@ struct RankedShelf: View {
     let programme: RankedProgramme
     let api: CatalogueAPI
     let open: (Video) -> Void
-    @Environment(\.cinemaSeason) private var season
+    @Environment(\.catalogueWidth) private var viewport
+
+    private var cardWidth: CGFloat { min(224, max(180, (viewport - 12) / 2)) }
 
     var body: some View {
         if !programme.videos.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 let entries = programme.videos.enumerated().map { Entry(rank: $0.offset + 1, video: $0.element) }
-                Shelf(title: programme.title, items: entries, cardWidth: 212) { entry in
-                    card(entry)
+                Shelf(title: programme.title, items: entries, cardWidth: cardWidth) { entry in
+                    RankedCard(rank: entry.rank, video: entry.video, api: api,
+                               views: programme.fromSubscriptions ? entry.video.viewCount : nil,
+                               open: { open(entry.video) })
                 }
-                Text(programme.context).font(.caption).foregroundStyle(CinemaPalette.quiet)
+                if let context = programme.context {
+                    Text(context).font(.caption).foregroundStyle(CinemaPalette.quiet)
+                }
             }
         }
     }
+}
 
-    private func card(_ entry: Entry) -> some View {
-        Button { open(entry.video) } label: {
+private struct RankedCard: View {
+    let rank: Int
+    let video: Video
+    let api: CatalogueAPI
+    let views: Int64?
+    let open: () -> Void
+    @Environment(\.cinemaSeason) private var season
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: open) {
             VStack(alignment: .leading, spacing: 7) {
-                HStack(alignment: .center, spacing: 0) {
-                    Text("\(entry.rank)").font(CinemaPalette.display(entry.rank == 10 ? 48 : 67))
-                        .tracking(-3)
-                        .foregroundStyle(season.palette.metal)
-                        .frame(width: 62)
-                    Cover(api: api, path: entry.video.thumbnail)
-                        .aspectRatio(16 / 9, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 5).strokeBorder(season.palette.metal.opacity(0.35))
-                        }
-                }
-                Text(entry.video.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                if programme.fromSubscriptions, let views = entry.video.viewCount {
+                poster
+                Text(video.title).font(.system(size: 14, weight: .semibold)).lineLimit(2, reservesSpace: true)
+                if let views {
                     Text("\(views.formatted(.number.notation(.compactName))) vues")
                         .font(.caption).foregroundStyle(CinemaPalette.quiet)
                 }
@@ -75,8 +80,31 @@ struct RankedShelf: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Numéro \(entry.rank), \(entry.video.title)")
-        .help(entry.video.title)
+        .accessibilityLabel("Numéro \(rank), \(video.title)")
+        .accessibilityValue(views.map { "\($0.formatted()) vues" } ?? "")
+        .help(video.title)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: hovered)
+        .onHover { hovered = $0 }
+    }
+
+    private var poster: some View {
+        let frame = RoundedRectangle(cornerRadius: 6)
+        return Cover(api: api, path: video.thumbnail)
+            .aspectRatio(16 / 9, contentMode: .fit)
+            .scaleEffect(hovered && !reduceMotion ? 1.035 : 1)
+            .overlay(alignment: .bottomLeading) {
+                Text(rank.formatted())
+                    .font(CinemaPalette.title(27).monospacedDigit())
+                    .foregroundStyle(season.palette.ribbon)
+                    .frame(width: 38, height: 38)
+                    .background(.black.opacity(0.83), in: Circle())
+                    .overlay { Circle().strokeBorder(season.palette.metal.opacity(0.74)) }
+                    .shadow(color: .black.opacity(0.65), radius: 5, y: 1)
+                    .padding(8)
+                    .accessibilityHidden(true)
+            }
+            .clipShape(frame)
+            .overlay { frame.strokeBorder(season.palette.ribbon.opacity(hovered ? 0.76 : 0.17)) }
     }
 }
 
