@@ -28,10 +28,11 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     var body: some View {
         if !items.isEmpty {
             ScrollViewReader { scroll in
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 14) {
                     HStack(spacing: 12) {
                         sectionHeading(title).lineLimit(2).layoutPriority(1)
-                        Rectangle().fill(season.palette.metal.opacity(0.34))
+                        LinearGradient(colors: [season.palette.metal.opacity(0.38), season.palette.metal.opacity(0.08), .clear],
+                                       startPoint: .leading, endPoint: .trailing)
                             .frame(height: 1).frame(maxWidth: .infinity)
                             .accessibilityHidden(true)
                         if let browse {
@@ -119,6 +120,7 @@ struct CoverButton: View {
     @State private var hovering = false
     @Environment(\.libraryList) private var list
     @Environment(\.cinemaSeason) private var season
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Button(action: action) {
@@ -142,6 +144,12 @@ struct CoverButton: View {
                 VStack(alignment: .leading, spacing: 7) {
                     Cover(api: api, path: path)
                         .aspectRatio(16 / 9, contentMode: .fit)
+                        .scaleEffect(hovering && !reduceMotion ? 1.04 : 1)
+                        .overlay {
+                            LinearGradient(colors: [season.palette.ribbon.opacity(hovering ? 0.21 : 0), .clear, .clear],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                                .blendMode(.screen).allowsHitTesting(false)
+                        }
                         .overlay(alignment: .topLeading) {
                             if let viewingState { ViewingBadge(state: viewingState).padding(7).allowsHitTesting(false) }
                         }
@@ -154,13 +162,13 @@ struct CoverButton: View {
                             }
                         }
                         .overlay(alignment: .center) {
-                            if hovering {
-                                Image(systemName: "info")
-                                    .font(.system(size: 17, weight: .semibold))
-                                    .frame(width: 34, height: 34)
-                                    .background(.black.opacity(0.78), in: Circle())
-                                    .accessibilityHidden(true)
-                            }
+                            Image(systemName: "info")
+                                .font(.system(size: 15, weight: .semibold))
+                                .frame(width: 34, height: 34)
+                                .background(.black.opacity(0.78), in: Circle())
+                                .overlay { Circle().strokeBorder(season.palette.ribbon.opacity(0.46)) }
+                                .opacity(hovering ? 1 : 0).offset(y: hovering || reduceMotion ? 0 : 4)
+                                .accessibilityHidden(true).allowsHitTesting(false)
                         }
                         .overlay(alignment: .bottom) {
                             if let progress, progress.duration > 0, progress.current > 5 { PlaybackMeter(progress: progress) }
@@ -168,8 +176,7 @@ struct CoverButton: View {
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                         .overlay {
                             RoundedRectangle(cornerRadius: 5)
-                                .strokeBorder(hovering ? season.palette.ribbon : season.palette.metal.opacity(0.27),
-                                              lineWidth: hovering ? 2 : 1)
+                                .strokeBorder(season.palette.ribbon.opacity(hovering ? 0.75 : 0.15))
                         }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(CinemaPalette.light).lineLimit(2)
@@ -181,6 +188,7 @@ struct CoverButton: View {
             }
         }
         .buttonStyle(.plain)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: hovering)
         .onHover { hovering = $0 }
         .help(title)
     }

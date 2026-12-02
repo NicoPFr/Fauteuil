@@ -3,6 +3,8 @@ import AVFoundation
 import SwiftUI
 
 struct PlaybackIntro: View {
+    let api: CatalogueAPI
+    let artwork: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var teaser: AVPlayer?
     @State private var visible = false
@@ -23,6 +25,14 @@ struct PlaybackIntro: View {
                     Image(nsImage: poster).resizable().scaledToFit()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+            } else if !reduceMotion, let url = api.url(for: artwork),
+                      let still = ArtworkCache.shared.cached(url, size: .feature) ?? ArtworkCache.shared.cached(url, size: .card) {
+                GeometryReader { geometry in
+                    Image(nsImage: still).resizable().scaledToFit()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .opacity(0.37)
+                }
+                .transition(.opacity)
             }
             if prolongedWait {
                 ProgressView().controlSize(.small).padding(18)
@@ -30,6 +40,7 @@ struct PlaybackIntro: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Ouverture de la vidéo")
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: visible)
         .task(id: reduceMotion) { await present() }
         .onDisappear(perform: stop)
     }

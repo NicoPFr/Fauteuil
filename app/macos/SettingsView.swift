@@ -207,7 +207,7 @@ struct PlayerScreen: View {
             Color.black
             NativeVideoView(player: playback.player)
             if opening {
-                PlaybackIntro().allowsHitTesting(false)
+                PlaybackIntro(api: model.api, artwork: video.thumbnail).allowsHitTesting(false)
                 Color.clear.overlay(alignment: .topLeading) {
                     Button { Task { await model.closePlayer() } } label: {
                         Image(systemName: "chevron.left").frame(width: 36, height: 36)
@@ -365,7 +365,7 @@ struct PlayerScreen: View {
     }
 
     @ViewBuilder private func endActions(_ next: Video) -> some View {
-        primaryButton("Lire l’épisode suivant", icon: "play.fill") { playback.onNext?(next) }
+        ProjectionPlayButton(title: "Lire l’épisode suivant") { playback.onNext?(next) }
         if playback.countdown != nil {
             Button("Annuler le décompte", action: playback.stopAutoplay)
                 .buttonStyle(CinemaButtonStyle(prominent: false))

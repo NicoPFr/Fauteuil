@@ -7,61 +7,54 @@ struct CinemaInvitation<Actions: View>: View {
     let subtitle: String
     @ViewBuilder let actions: () -> Actions
     @Environment(\.cinemaSeason) private var season
-    private var ink: Color { season.palette.ink }
+    @Environment(\.catalogueWidth) private var width
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
-                copy.frame(minWidth: 315, idealWidth: 380, maxWidth: 420)
-                artwork.frame(minWidth: 300, maxWidth: .infinity).frame(height: 328)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                artwork.frame(height: 205)
-                copy
-            }
-        }
-        .background(ink)
-        .clipShape(RoundedRectangle(cornerRadius: 13))
-        .overlay {
-            RoundedRectangle(cornerRadius: 13).strokeBorder(season.palette.metal.opacity(0.52)).allowsHitTesting(false)
-        }
-    }
-
-    private var copy: some View {
+        let wide = width >= 725
         VStack(alignment: .leading, spacing: 15) {
-            Rectangle().fill(season.palette.metal).frame(width: 38, height: 2)
-                .accessibilityHidden(true)
-            Text(title)
-                .font(CinemaPalette.display(45)).tracking(-1.9)
+            SeasonalSeal(season: season, size: 33)
+            Text(title).font(CinemaPalette.title(wide ? 72 : 54)).tracking(-2.2)
                 .accessibilityAddTraits(.isHeader)
             Text(subtitle)
                 .font(.system(size: 15)).foregroundStyle(CinemaPalette.quiet)
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             actions().padding(.top, 5)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(28)
+        .padding(.horizontal, wide ? 28 : 15)
+        .padding(.bottom, 25)
+        .padding(.top, wide ? 22 : 120)
+        .frame(width: wide ? min(width * 0.53, 530) : width, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: wide ? 375 : nil, alignment: .bottomLeading)
+        .background(alignment: .topTrailing) {
+            artwork(wide: wide).frame(width: wide ? width * 0.82 : width, height: wide ? nil : 216)
+        }
     }
 
-    private var artwork: some View {
-        Group {
-            if SeasonImages.image(season) != nil {
+    private func artwork(wide: Bool) -> some View {
+        GeometryReader { geometry in
+            ZStack {
                 SeasonalBackdrop(placement: .lobby, animated: true)
-            } else {
-                GeometryReader { geometry in
-                    if let still = LobbyArtwork.image {
-                        Image(nsImage: still).resizable().scaledToFill()
-                            .frame(width: geometry.size.width, height: geometry.size.height)
-                            .clipped()
-                    } else {
-                        LinearGradient(colors: [season.palette.cloth, ink], startPoint: .topTrailing, endPoint: .bottomLeading)
-                    }
+                if let still = LobbyArtwork.image {
+                    Image(nsImage: still).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                        .mask {
+                            LinearGradient(colors: [.white.opacity(0.25), .white], startPoint: .topTrailing, endPoint: .bottomLeading)
+                        }
                 }
             }
+            .mask {
+                if wide {
+                    LinearGradient(colors: [.clear, .white.opacity(0.3), .white, .white.opacity(0.2)],
+                                   startPoint: .leading, endPoint: .trailing)
+                } else { Rectangle() }
+            }
+            .mask {
+                LinearGradient(colors: [.white.opacity(0.4), .white, .white, .clear],
+                               startPoint: .top, endPoint: .bottom)
+            }
         }
-        .overlay { StageOrnaments() }
-        .overlay(alignment: .topTrailing) { SeasonalSeal(season: season, size: 50).padding(18) }
-        .accessibilityHidden(true)
+        .clipped().allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 

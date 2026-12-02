@@ -28,7 +28,7 @@ enum SeasonImages {
 }
 
 struct SeasonalBackdrop: View {
-    enum Placement { case lobby, heading, caption, sidebar, thumbnail }
+    enum Placement { case lobby, heading, sidebar, thumbnail }
 
     var placement: Placement
     var animated = false
@@ -73,11 +73,6 @@ struct SeasonalBackdrop: View {
                 .init(color: ink, location: 0), .init(color: ink.opacity(0.85), location: 0.39),
                 .init(color: ink.opacity(0.25), location: 0.71), .init(color: .clear, location: 1),
             ], startPoint: .leading, endPoint: .trailing)
-        case .caption:
-            LinearGradient(stops: [
-                .init(color: ink.opacity(0.98), location: 0), .init(color: ink.opacity(0.89), location: 0.30),
-                .init(color: ink.opacity(0.62), location: 0.70), .init(color: ink.opacity(0.23), location: 1),
-            ], startPoint: .bottomLeading, endPoint: .topTrailing)
         case .sidebar:
             LinearGradient(colors: [ink.opacity(0.12), ink.opacity(0.85)], startPoint: .topTrailing, endPoint: .bottomLeading)
         case .thumbnail:
@@ -116,34 +111,6 @@ private struct SeasonalGlints: View {
                 }
             }
         }
-    }
-}
-
-struct StageOrnaments: View {
-    @Environment(\.cinemaSeason) private var season
-
-    var body: some View {
-        Canvas { context, size in
-            let edge: CGFloat = 7
-            let span: CGFloat = min(23, size.width * 0.10)
-            for vertical in [false, true] {
-                for horizontal in [false, true] {
-                    var layer = context
-                    layer.translateBy(x: horizontal ? size.width - edge : edge, y: vertical ? size.height - edge : edge)
-                    layer.scaleBy(x: horizontal ? -1 : 1, y: vertical ? -1 : 1)
-                    var corner = Path()
-                    corner.move(to: CGPoint(x: 0, y: span))
-                    corner.addQuadCurve(to: CGPoint(x: span, y: 0), control: CGPoint(x: 4, y: 4))
-                    corner.move(to: CGPoint(x: 3, y: span * 0.63))
-                    corner.addQuadCurve(to: CGPoint(x: span * 0.63, y: 3), control: CGPoint(x: 5, y: 5))
-                    layer.stroke(corner, with: .color(season.palette.metal.opacity(0.65)), lineWidth: 0.85)
-                    layer.fill(Circle().path(in: CGRect(x: 2, y: 2, width: 3, height: 3)),
-                               with: .color(season.palette.ribbon.opacity(0.9)))
-                }
-            }
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
     }
 }
 

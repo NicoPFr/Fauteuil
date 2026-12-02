@@ -53,6 +53,6 @@ cp app/macos/Info.plist "$test_app/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable native-smoke' "$test_app/Info.plist"
 cp branding/ouverture-fauteuil.{jpg,mp4} "$test_app/Resources/"
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView}.swift \
+  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView}.swift \
   tests/macos/NativeSmoke.swift -o "$test_app/MacOS/native-smoke"
 "$test_app/MacOS/native-smoke" "http://127.0.0.1:$(cat "$scratch/port")" "$CINEMA_IMPORT_TOKEN"

@@ -5,105 +5,87 @@ struct FeaturedView: View {
     let videos: [Video]
     let width: CGFloat
     let windowHeight: CGFloat
+    let openDetails: (Video) -> Void
     @State private var selected: String?
+    @Namespace private var filmstrip
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.cinemaSeason) private var season
 
     private var wide: Bool { width >= 830 }
-    private var pictureHeight: CGFloat { min(380, max(260, windowHeight * 0.43)) }
+    private var pictureHeight: CGFloat { min(510, max(335, windowHeight * 0.60)) }
 
     var body: some View {
         if let video = videos.first(where: { $0.id == selected }) ?? videos.first {
-            VStack(alignment: .leading, spacing: 0) {
-                if wide {
-                    let captionWidth = min(440, width * 0.40)
-                    HStack(spacing: 0) {
-                        caption(video, minimumHeight: pictureHeight).frame(width: captionWidth)
-                        Color.clear.frame(width: width - captionWidth).accessibilityHidden(true)
-                    }
-                    .background(alignment: .trailing) { still(video).frame(width: width - captionWidth) }
-                } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        still(video).frame(height: min(260, max(160, width * 0.40)))
-                        caption(video)
-                    }
-                }
-                if videos.count > 1 {
-                    Rectangle().fill(season.palette.metal.opacity(0.35)).frame(height: 1)
-                    chooser(active: video.id).padding(.horizontal, 22).padding(.vertical, 10)
+            FilmFeature(api: model.api, artwork: video.thumbnail, width: width, pictureHeight: pictureHeight) {
+                VStack(alignment: .leading, spacing: 15) {
+                    caption(video)
+                    if videos.count > 1 { chooser(active: video.id).padding(.top, 5) }
                 }
             }
-            .background(season.palette.ink)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(season.palette.metal.opacity(0.54)).allowsHitTesting(false) }
             .task(id: video.id) { await model.api.warmPlayback(for: video) }
         }
     }
 
-    private func still(_ video: Video) -> some View {
-        Cover(api: model.api, path: video.thumbnail, size: .feature)
-            .id(video.id)
-            .transition(.opacity)
-    }
-
-    private func caption(_ video: Video, minimumHeight: CGFloat = 0) -> some View {
-        VStack(alignment: .leading, spacing: 13) {
+    private func caption(_ video: Video) -> some View {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(spacing: 9) {
-                Rectangle().frame(width: 24, height: 1)
-                    .accessibilityHidden(true)
+                SeasonalSeal(season: season, size: 25)
                 Text(video.viewingState == .inProgress ? "Reprendre la lecture" : "À l’affiche")
                     .textCase(.uppercase)
-                    .font(.system(size: 11, weight: .semibold)).tracking(2.0)
-                Spacer(minLength: 2)
-                SeasonalSeal(season: season, size: wide ? 39 : 30)
+                    .font(.system(size: 10, weight: .semibold)).tracking(2.8)
             }
             .foregroundStyle(season.palette.ribbon)
-            Text(video.title)
-                .font(CinemaPalette.display(wide ? 51 : 41))
-                .tracking(-1.5).lineLimit(3).minimumScaleFactor(0.70)
-                .accessibilityAddTraits(.isHeader)
-            MetadataLine(video: video)
-            if video.viewingState == .inProgress, let subtitle = video.remainingLabel, let progress = video.progress {
-                HStack(spacing: 10) {
-                    PlaybackMeter(progress: progress).frame(width: 80)
-                    Text(subtitle).font(.caption).foregroundStyle(CinemaPalette.quiet)
+            VStack(alignment: .leading, spacing: 10) {
+                Text(video.title)
+                    .font(CinemaPalette.title(wide ? 69 : 51))
+                    .tracking(-2.2).lineLimit(3).minimumScaleFactor(0.68)
+                    .shadow(color: .black.opacity(0.9), radius: 12, y: 3)
+                    .accessibilityAddTraits(.isHeader)
+                MetadataLine(video: video)
+                if video.viewingState == .inProgress, let subtitle = video.remainingLabel, let progress = video.progress {
+                    HStack(spacing: 10) {
+                        PlaybackMeter(progress: progress).frame(width: 80)
+                        Text(subtitle).font(.caption).foregroundStyle(CinemaPalette.quiet)
+                    }
                 }
             }
+            .id(video.id)
+            .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
             HStack(spacing: 9) {
-                primaryButton(video.viewingState == .inProgress ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
+                ProjectionPlayButton(title: video.viewingState == .inProgress ? "Reprendre" : "Lire") { model.play(video) }
                     .disabled(model.preparing)
-                Button("Voir la fiche") { model.open(video) }
+                Button("Voir la fiche") { openDetails(video) }
                     .buttonStyle(CinemaButtonStyle(prominent: false))
             }
             .padding(.top, 5)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(wide ? 30 : 20)
-        .frame(minHeight: minimumHeight)
-        .background { SeasonalBackdrop(placement: .caption, animated: true) }
-        .overlay { StageOrnaments() }
     }
 
     private func chooser(active id: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 7) {
             ForEach(videos) { video in
                 Button {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) { selected = video.id }
+                    withAnimation(reduceMotion ? nil : .timingCurve(0.23, 0.68, 0.24, 1, duration: 0.52)) { selected = video.id }
                 } label: {
-                    if wide {
+                    VStack(spacing: 3) {
                         Cover(api: model.api, path: video.thumbnail)
-                            .frame(width: 61, height: 36)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .frame(width: wide ? 74 : 62, height: wide ? 41 : 35)
+                            .clipShape(RoundedRectangle(cornerRadius: 5))
+                            .opacity(video.id == id ? 1 : 0.66)
                             .overlay {
-                                RoundedRectangle(cornerRadius: 4).strokeBorder(video.id == id ? season.palette.ribbon : .white.opacity(0.4),
-                                                                                lineWidth: video.id == id ? 2 : 1)
+                                RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.14))
                             }
-                    } else {
-                        Capsule().fill(video.id == id ? season.palette.ribbon : .white.opacity(0.36))
-                            .frame(width: video.id == id ? 19 : 7, height: 5)
-                            .frame(width: 25, height: 22)
-                            .contentShape(Rectangle())
+                        Color.clear.frame(width: wide ? 74 : 62, height: 3)
+                            .overlay {
+                                if video.id == id {
+                                    Capsule().fill(season.palette.ribbon)
+                                        .shadow(color: season.palette.metal, radius: 5)
+                                        .matchedGeometryEffect(id: "projection-light", in: filmstrip)
+                                }
+                            }
                     }
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(video.title)
@@ -111,35 +93,6 @@ struct FeaturedView: View {
                 .accessibilityAddTraits(video.id == id ? .isSelected : [])
             }
         }
-    }
-}
-
-struct ArtworkBackdrop: View {
-    let api: CatalogueAPI
-    let artwork: String?
-    let wide: Bool
-
-    var body: some View {
-        GeometryReader { geometry in
-            let base = CinemaPalette.background
-            ZStack(alignment: .trailing) {
-                LinearGradient(colors: [CinemaPalette.velvet, base], startPoint: .topLeading, endPoint: .bottomTrailing)
-                Cover(api: api, path: artwork, size: .feature)
-                    .frame(width: geometry.size.width * (wide ? 0.86 : 1), height: geometry.size.height)
-                    .mask {
-                        if wide {
-                            LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.49)],
-                                           startPoint: .leading, endPoint: .trailing)
-                        } else { Rectangle() }
-                    }
-                LinearGradient(stops: [
-                    .init(color: base.opacity(wide ? 0.93 : 0.97), location: 0),
-                    .init(color: base.opacity(wide ? 0.16 : 0.57), location: wide ? 0.45 : 0.50),
-                    .init(color: .clear, location: 0.94)
-                ], startPoint: .bottom, endPoint: .top)
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 

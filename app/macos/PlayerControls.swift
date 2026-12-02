@@ -146,8 +146,13 @@ struct PlayerControls: View {
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 8)
-        .background(fullScreen ? Color.black.opacity(0.92) : CinemaPalette.stage)
-        .overlay(alignment: .top) { Rectangle().fill(CinemaPalette.frame).frame(height: 1) }
+        .background {
+            LinearGradient(colors: [CinemaPalette.background.opacity(fullScreen ? 0.89 : 0.81), .black],
+                           startPoint: .top, endPoint: .bottom)
+        }
+        .overlay(alignment: .top) {
+            LinearGradient(colors: [CinemaPalette.frame, .clear], startPoint: .leading, endPoint: .trailing).frame(height: 1)
+        }
         .onDisappear { scrub = nil }
     }
 

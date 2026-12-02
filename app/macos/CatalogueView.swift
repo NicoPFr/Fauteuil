@@ -4,6 +4,7 @@ import SwiftUI
 struct CatalogueView: View {
     @ObservedObject var model: CatalogueModel
     @Environment(\.cinemaSeason) private var season
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @State private var settings = false
     @State private var googleSetup = false
@@ -66,10 +67,7 @@ struct CatalogueView: View {
                 }
             }
         }
-        .background {
-            RadialGradient(colors: [season.palette.cloth.opacity(0.88), season.palette.ink, CinemaPalette.background],
-                           center: .topLeading, startRadius: 0, endRadius: 1020)
-        }
+        .background { AuditoriumBackdrop() }
         .foregroundStyle(CinemaPalette.light)
         .preferredColorScheme(.dark)
         .tint(season.palette.metal)
@@ -108,7 +106,9 @@ struct CatalogueView: View {
             }
             .coordinateSpace(name: "seasonal-catalogue")
             .onChange(of: pageKey) { route in
-                scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
+                withTransaction(Transaction(animation: nil)) {
+                    scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
+                }
             }
             .onChange(of: seriesScope) { _ in
                 guard model.destination == .series, model.collection == nil, model.detail == nil else { return }
@@ -140,7 +140,7 @@ struct CatalogueView: View {
                 } else {
                     Image(systemName: "sofa.fill").foregroundStyle(CinemaPalette.copper).frame(width: 27)
                 }
-                Text("Fauteuil").font(CinemaPalette.display(23)).tracking(-0.7)
+                Text("Fauteuil").font(CinemaPalette.title(27)).tracking(-0.6)
             }.fixedSize()
         }.buttonStyle(.plain)
     }
@@ -162,7 +162,9 @@ struct CatalogueView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
                     ForEach([Destination.home, .series, .subscriptions, .orangeTV]) { navigationButton($0, vertical: true) }
-                    Divider().padding(.vertical, 8)
+                    LinearGradient(colors: [season.palette.metal.opacity(0.34), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                        .frame(height: 1).padding(.vertical, 10).accessibilityHidden(true)
                     ForEach([Destination.library, .saved, .offline, .playlists, .history]) { navigationButton($0, vertical: true) }
                 }.padding(.vertical, 1)
             }
@@ -179,13 +181,17 @@ struct CatalogueView: View {
         .background(alignment: .bottom) {
             SeasonalBackdrop(placement: .sidebar)
                 .frame(height: 200)
+                .opacity(0.50)
                 .mask { LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom) }
         }
         .background {
-            LinearGradient(colors: [season.palette.ink, season.palette.ink.opacity(0.93), season.palette.cloth],
-                           startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [CinemaPalette.background.opacity(0.86), .clear],
+                           startPoint: .leading, endPoint: .trailing)
         }
-        .overlay(alignment: .trailing) { Rectangle().fill(season.palette.metal.opacity(0.34)).frame(width: 1) }
+        .overlay(alignment: .trailing) {
+            LinearGradient(colors: [.clear, season.palette.metal.opacity(0.22), .clear],
+                           startPoint: .top, endPoint: .bottom).frame(width: 1)
+        }
     }
 
     private func toolbar(wide: Bool) -> some View {
@@ -228,8 +234,11 @@ struct CatalogueView: View {
         }
         .padding(.horizontal, wide ? 27 : 16)
         .padding(.vertical, wide ? 11 : 8)
-        .background(season.palette.ink)
-        .overlay(alignment: .bottom) { Rectangle().fill(season.palette.metal.opacity(0.28)).frame(height: 1) }
+        .background(CinemaPalette.background.opacity(0.64))
+        .overlay(alignment: .bottom) {
+            LinearGradient(colors: [season.palette.metal.opacity(0.27), .clear],
+                           startPoint: .leading, endPoint: .trailing).frame(height: 1)
+        }
     }
 
     private func navigationButton(_ entry: Destination, vertical: Bool = false) -> some View {
@@ -244,7 +253,12 @@ struct CatalogueView: View {
             .padding(.horizontal, vertical ? 9 : 7)
             .frame(height: vertical ? 37 : 29)
             .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
-            .background(selected ? season.palette.cloth : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .background {
+                if selected {
+                    Capsule().fill(LinearGradient(colors: [season.palette.cloth, season.palette.cloth.opacity(0.26)],
+                                                  startPoint: .leading, endPoint: .trailing))
+                }
+            }
             .overlay(alignment: vertical ? .leading : .bottom) {
                 if selected {
                     Capsule().fill(season.palette.metal)
@@ -321,6 +335,7 @@ struct CatalogueView: View {
     @ViewBuilder private func content(width: CGFloat, height: CGFloat) -> some View {
         if let video = model.detail {
             detail(video, width: width)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: 8)))
         } else if let collection = model.collection {
             collectionView(collection, width: width)
         } else if let term = model.searchTerm {
@@ -359,9 +374,9 @@ struct CatalogueView: View {
     private func home(width: CGFloat, height: CGFloat) -> some View {
         let resumed = model.resume
         let nextToResume = resumed.first { !$0.offline }
-        return VStack(alignment: .leading, spacing: 25) {
+        return VStack(alignment: .leading, spacing: 34) {
             if !model.featuredVideos.isEmpty {
-                FeaturedView(model: model, videos: model.featuredVideos, width: width, windowHeight: height)
+                FeaturedView(model: model, videos: model.featuredVideos, width: width, windowHeight: height, openDetails: openDetails)
             } else {
                 CinemaInvitation(title: "Prends place.", subtitle: "Retrouve tes chaînes YouTube et tes vidéos locales dans la même médiathèque.") {
                     if model.google?.connected != true {
@@ -526,10 +541,12 @@ struct CatalogueView: View {
     private func detail(_ video: Video, width: CGFloat) -> some View {
         let wide = width >= 820
         let series = model.seriesGroup(for: video)
-        return VStack(alignment: .leading, spacing: 24) {
-            backButton
-            FilmFeature(api: model.api, artwork: video.thumbnail, width: width, pictureHeight: 315) {
-                detailActions(model.indexedViewingState(for: video))
+        return VStack(alignment: .leading, spacing: 27) {
+            FilmFeature(api: model.api, artwork: video.thumbnail, width: width, pictureHeight: 399, captionFraction: 0.61) {
+                VStack(alignment: .leading, spacing: 16) {
+                    backButton
+                    detailActions(model.indexedViewingState(for: video))
+                }
             }
             if wide {
                 HStack(alignment: .top, spacing: 26) {
@@ -571,8 +588,9 @@ struct CatalogueView: View {
 
     private func detailActions(_ video: Video) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(video.title).font(CinemaPalette.display(46)).tracking(-1.25)
+            Text(video.title).font(CinemaPalette.title(57)).tracking(-1.7)
                 .lineLimit(3).minimumScaleFactor(0.70).accessibilityAddTraits(.isHeader)
+                .shadow(color: .black.opacity(0.82), radius: 12, y: 3)
             if let series = model.seriesGroup(for: video) {
                 Button {
                     model.openSeries(series, from: video)
@@ -610,7 +628,7 @@ struct CatalogueView: View {
     }
 
     @ViewBuilder private func playbackActions(_ video: Video) -> some View {
-        primaryButton(video.viewingState == .inProgress ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
+        ProjectionPlayButton(title: video.viewingState == .inProgress ? "Reprendre" : "Lire") { model.play(video) }
         if video.viewingState == .inProgress {
             Button { model.play(video, from: 0) } label: { Label("Recommencer", systemImage: "arrow.counterclockwise") }
                 .buttonStyle(CinemaButtonStyle(prominent: false))
@@ -633,9 +651,15 @@ struct CatalogueView: View {
 
     private var columns: [GridItem] { [GridItem(.adaptive(minimum: 163, maximum: 279), spacing: 14)] }
     private var backButton: some View {
-        Button("Retour", systemImage: "chevron.left", action: model.back)
+        Button("Retour", systemImage: "chevron.left") {
+            withAnimation(reduceMotion || model.detail == nil ? nil : .easeInOut(duration: 0.27)) { model.back() }
+        }
             .keyboardShortcut(.escape, modifiers: [])
             .buttonStyle(CinemaButtonStyle(prominent: false))
+    }
+
+    private func openDetails(_ video: Video) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.27)) { model.open(video) }
     }
 
     private func grid(_ videos: [Video]) -> some View {
@@ -653,7 +677,7 @@ struct CatalogueView: View {
                     model.play(video)
                 }, open: {
                     returnAnchors[browseKey] = anchor
-                    model.open(video)
+                    openDetails(video)
                 })
                 .onHover { model.anticipatePlayback(video, hovered: $0) }
                 .contextMenu {
@@ -685,7 +709,7 @@ struct CatalogueView: View {
                     path: video.thumbnail, progress: video.viewingState == .inProgress ? video.progress : nil,
                     duration: resume ? nil : video.durationLabel, viewingState: video.viewingState) {
             if model.detail == nil { returnAnchors[browseKey] = anchor }
-            model.open(video)
+            openDetails(video)
         }
         .onHover { model.anticipatePlayback(video, hovered: $0) }
     }

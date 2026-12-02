@@ -48,9 +48,6 @@ struct SeriesExperience: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
-            Button("Retour", systemImage: "chevron.left", action: back)
-                .buttonStyle(CinemaButtonStyle(prominent: false))
-                .keyboardShortcut(.escape, modifiers: [])
             hero
             if let first = seasons.keys.min() {
                 let selected = selectedSeason.flatMap { seasons[$0] == nil ? nil : $0 } ?? first
@@ -80,9 +77,12 @@ struct SeriesExperience: View {
     }
 
     private var hero: some View {
-        FilmFeature(api: api, artwork: suggested?.thumbnail ?? episodes.first?.thumbnail, width: width, pictureHeight: 297) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text(collection.title).font(CinemaPalette.display(wide ? 50 : 42))
+        FilmFeature(api: api, artwork: suggested?.thumbnail ?? episodes.first?.thumbnail, width: width, pictureHeight: 344) {
+            VStack(alignment: .leading, spacing: 13) {
+                Button("Retour", systemImage: "chevron.left", action: back)
+                    .buttonStyle(CinemaButtonStyle(prominent: false))
+                    .keyboardShortcut(.escape, modifiers: [])
+                Text(collection.title).font(CinemaPalette.title(wide ? 61 : 48))
                     .tracking(-1.3).lineLimit(2).minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
                 if let channel = suggested?.channel, !channel.isEmpty {
@@ -97,7 +97,7 @@ struct SeriesExperience: View {
                     if suggested.viewingState == .inProgress, let remaining = suggested.remainingLabel {
                         Text(remaining).font(.caption).foregroundStyle(CinemaPalette.quiet)
                     }
-                    primaryButton(suggested.viewingState == .inProgress ? "Reprendre" : "Lire l’épisode", icon: "play.fill") { play(suggested) }
+                    ProjectionPlayButton(title: suggested.viewingState == .inProgress ? "Reprendre" : "Lire l’épisode") { play(suggested) }
                         .disabled(preparing)
                 }
             }
