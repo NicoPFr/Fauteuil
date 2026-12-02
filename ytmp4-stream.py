@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -12,6 +13,75 @@ from time import sleep, time
 FORMAT = 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[ext=mp4][vcodec^=avc1]'
 OUTPUT_TEMPLATE = '%(title)s/%(title)s.%(ext)s'
 METADATA_PATH = Path('/fauteuil-metadata')
+MAX_AUDIO_TRACKS = 4
+MP4_LANGUAGES = {
+    'ar': 'ara', 'cs': 'ces', 'de': 'deu', 'en': 'eng', 'es': 'spa',
+    'fr': 'fra', 'hi': 'hin', 'id': 'ind', 'it': 'ita', 'ja': 'jpn',
+    'ko': 'kor', 'nl': 'nld', 'pl': 'pol', 'pt': 'por', 'ru': 'rus',
+    'sv': 'swe', 'th': 'tha', 'tr': 'tur', 'uk': 'ukr', 'vi': 'vie', 'zh': 'zho',
+}
+NON_STANDARD_AUDIO = re.compile(
+    r'auto[ -]?(?:dub|traduit)|automat(?:ic|ique)|audio[ -]?description|descriptive|doublage ia',
+    re.I,
+)
+
+
+def language(track):
+    tag = str(track.get('language') or '').lower()
+    if re.fullmatch(r'[a-z]{2,3}(?:-[a-z0-9]{2,8})*', tag) and not tag.endswith('-desc'):
+        return tag.split('-')[0]
+    return ''
+
+
+def playback_formats(info):
+    selected = info.get('requested_formats') or [info]
+    if len(selected) != 2:
+        return selected
+    available = {}
+    for track in info.get('formats', ()):
+        code = language(track)
+        if not (code and track.get('vcodec') == 'none'
+                and str(track.get('acodec')).startswith('mp4a')
+                and not track.get('has_drm')
+                and track.get('protocol', 'https') in ('http', 'https')
+                and not NON_STANDARD_AUDIO.search(track.get('format_note') or '')
+                and (track.get('language_preference') or 0) > -10):
+            continue
+        rank = (
+            (track.get('language_preference') or 0) >= 10,
+            'drc' not in (track.get('format_note') or '').lower(),
+            track.get('abr') or track.get('tbr') or 0,
+            track.get('language_preference') or 0,
+        )
+        if code not in available or rank > available[code][0]:
+            available[code] = (rank, track)
+    if not available:
+        return selected
+
+    original = next((code for code, (rank, _) in available.items() if rank[0]), None)
+    preferred = language(selected[1])
+    if original:
+        primary = available[original][1]
+    elif preferred in available:
+        primary = available[preferred][1]
+    elif NON_STANDARD_AUDIO.search(selected[1].get('format_note') or ''):
+        primary = max(available.values(), key=lambda entry: entry[0])[1]
+    else:
+        primary = selected[1]
+    candidates = sorted(available, key=lambda code: (code not in ('fr', 'en'), code != 'fr', code))
+    alternates = [available[code][1] for code in candidates if code != language(primary)]
+    return [selected[0], primary, *alternates[:MAX_AUDIO_TRACKS - 1]]
+
+
+def audio_metadata(tracks):
+    flags = []
+    for index, track in enumerate(tracks):
+        code = language(track)
+        if code:
+            iso = MP4_LANGUAGES.get(code, code if len(code) == 3 else 'und')
+            flags += ['-metadata:s:a:' + str(index), 'language=' + iso]
+        flags += ['-disposition:a:' + str(index), 'default' if index == 0 else '0']
+    return flags
 
 
 def write_state(stage, state):
@@ -22,7 +92,9 @@ def write_state(stage, state):
 
 
 def remux_stream(info, stage, output):
-    streams = info.get('requested_formats') or [info]
+    streams = playback_formats(info)
+    audio = streams[1:] if len(streams) > 1 else streams if streams[0].get('acodec') != 'none' else []
+    multitrack = len(audio) > 1
     duration = float(info.get('duration') or 0)
     if duration <= 0 or info.get('live_status') in ('is_live', 'is_upcoming', 'post_live'):
         raise ValueError('Le replay de cette vidéo n’est pas encore disponible.')
@@ -35,6 +107,11 @@ def remux_stream(info, stage, output):
     folder = stage / 'stream'
     folder.mkdir(exist_ok=True)
     state = {'path': str(output.resolve()), 'duration': duration, 'seconds': 0, 'complete': False}
+    if multitrack:
+        state['audio_tracks'] = len(audio)
+        identifiers = [track.get('format_id', '') for track in streams]
+        if all(isinstance(ident, str) and re.fullmatch(r'[A-Za-z0-9_.-]+', ident) for ident in identifiers):
+            (stage / '.cinema-audio-formats').write_text('+'.join(identifiers) + '\n', encoding='utf-8')
     write_state(stage, state)
     command = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y']
     for stream in streams:
@@ -52,11 +129,27 @@ def remux_stream(info, stage, output):
             if headers:
                 command += ['-headers', headers]
         command += ['-i', stream['url']]
-    command += ['-map', '0:v:0', '-map', '1:a:0' if len(streams) > 1 else '0:a:0?',
-                '-c', 'copy', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'event',
-                '-hls_segment_type', 'fmp4', '-hls_flags', 'temp_file',
-                '-hls_fmp4_init_filename', 'init.mp4', '-hls_segment_filename', str(folder / 'segment%06d.m4s'),
-                '-progress', 'pipe:1', '-nostats', str(folder / 'index.m3u8')]
+    command += ['-map', '0:v:0']
+    if len(streams) > 1:
+        for index in range(1, len(streams)):
+            command += ['-map', f'{index}:a:0']
+    else:
+        command += ['-map', '0:a:0?']
+    command += ['-c', 'copy', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'event',
+                '-hls_segment_type', 'fmp4', '-hls_flags', 'temp_file', '-progress', 'pipe:1', '-nostats']
+    if multitrack:
+        renditions = ['v:0,agroup:sound,name:video']
+        for index, track in enumerate(audio):
+            code = language(track) or 'und'
+            default = 'yes' if index == 0 else 'no'
+            renditions.append(f'a:{index},agroup:sound,language:{code},default:{default},name:a{index}')
+        command += ['-hls_fmp4_init_filename', 'init_%v.mp4',
+                    '-hls_segment_filename', str(folder / 'segment_%v_%06d.m4s'),
+                    '-var_stream_map', ' '.join(renditions), '-master_pl_name', 'index.m3u8',
+                    str(folder / 'rendition_%v.m3u8')]
+    else:
+        command += ['-hls_fmp4_init_filename', 'init.mp4',
+                    '-hls_segment_filename', str(folder / 'segment%06d.m4s'), str(folder / 'index.m3u8')]
     # Metadata extraction skips the wait yt-dlp would apply before downloading.
     available_at = max(stream.get('available_at') or 0 for stream in streams)
     wait = available_at - time()
@@ -84,9 +177,17 @@ def remux_stream(info, stage, output):
         'date': info.get('upload_date'),
     }
     tags = [arg for key, value in metadata.items() if value for arg in ('-metadata', f'{key}={value}')]
-    subprocess.run(['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-                    '-i', str(folder / 'index.m3u8'), '-map', '0', '-c', 'copy',
-                    *tags,
+    command = ['ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y']
+    if multitrack:
+        command += ['-i', str(folder / 'rendition_video.m3u8')]
+        for index in range(len(audio)):
+            command += ['-i', str(folder / f'rendition_a{index}.m3u8')]
+        command += ['-map', '0:v:0']
+        for index in range(1, len(audio) + 1):
+            command += ['-map', f'{index}:a:0']
+    else:
+        command += ['-i', str(folder / 'index.m3u8'), '-map', '0']
+    subprocess.run([*command, '-c', 'copy', *audio_metadata(audio), *tags,
                     '-movflags', '+faststart', str(partial)], check=True)
     partial.replace(output)
     state.update(complete=True, seconds=duration)

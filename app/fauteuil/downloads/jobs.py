@@ -357,6 +357,7 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
         try:
             (stage / ".cinema-formats.json").unlink(missing_ok=True)
             (stage / ".cinema-startup.json").unlink(missing_ok=True)
+            (stage / ".cinema-audio-formats").unlink(missing_ok=True)
         except OSError:
             pass
         return dict(playback_source(path, temporary=not keep), kept=keep, local=False)
@@ -483,8 +484,19 @@ def progressive_source(video_id, start=0, wait_for_file=False):
         job["stage"] = stage
         try:
             state = json.loads((stage / ".cinema-stream.json").read_text())
-            manifest = (stage / "stream/index.m3u8").read_text()
-            buffered = sum(float(n) for n in re.findall(r"#EXTINF:([0-9.]+)", manifest))
+            folder = stage / "stream"
+            index = folder / "index.m3u8"
+            tracks = state.get("audio_tracks", 0)
+            playlists = [index]
+            if type(tracks) is int and 2 <= tracks <= 4:
+                # The master can be published before some renditions cover a requested seek.
+                if not index.is_file():
+                    continue
+                playlists = [folder / "rendition_video.m3u8"] + [
+                    folder / f"rendition_a{i}.m3u8" for i in range(tracks)
+                ]
+            buffered = min(sum(float(n) for n in re.findall(r"#EXTINF:([0-9.]+)", path.read_text()))
+                           for path in playlists)
             # Start as soon as one segment covers the requested position.
             if buffered <= start and buffered < state["duration"]:
                 continue

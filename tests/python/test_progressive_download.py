@@ -66,6 +66,12 @@ class ProgressiveDownloadTest(unittest.TestCase):
                 self.assertIn("--write-subs", result)
                 self.assertIn("vtt", result)
                 self.assertEqual("--embed-subs" in result, app_download == "0")
+            (root / "media" / ".cinema-audio-formats").write_text("137+140-ja+140-fr\n")
+            result = subprocess.check_output(
+                command, env=dict(environment, YT_CINEMA_PROGRESS="1"), text=True,
+            ).splitlines()
+            self.assertIn("--audio-multistreams", result)
+            self.assertTrue(result[result.index("--format") + 1].startswith("137+140-ja+140-fr/"))
 
     def test_real_extractor_destination_and_complete_media(self):
         helper = Path(__file__).resolve().parents[2] / 'ytmp4-stream.py'
@@ -146,8 +152,14 @@ class ProgressiveDownloadTest(unittest.TestCase):
             info['formats'] = [
                 {'format_id': '137', 'url': url.replace('fixture.mp4', 'video.mp4'),
                  'ext': 'mp4', 'vcodec': 'avc1', 'acodec': 'none', 'available_at': 105},
-                {'format_id': '140', 'url': url.replace('fixture.mp4', 'audio.m4a'),
-                 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a', 'language': 'fr', 'available_at': 108}
+                {'format_id': '140-ja', 'url': url.replace('fixture.mp4', 'audio.m4a'),
+                 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a', 'language': 'ja',
+                 'language_preference': 10, 'available_at': 108},
+                {'format_id': '140-fr', 'url': url.replace('fixture.mp4', 'audio.m4a'),
+                 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a', 'language': 'fr'},
+                {'format_id': '140-en', 'url': url.replace('fixture.mp4', 'audio.m4a'),
+                 'ext': 'm4a', 'vcodec': 'none', 'acodec': 'mp4a', 'language': 'en',
+                 'format_note': 'English auto-dubbed', 'available_at': 110},
             ]
             metadata.write_text(json.dumps(info))
             separate = root / 'separate'
@@ -165,13 +177,24 @@ class ProgressiveDownloadTest(unittest.TestCase):
             self.assertFalse((separate / '.cinema-startup.json').exists())
             self.assertFalse(any('--dump-single-json' in call.args[0] for call in subprocess_run.call_args_list))
             state = json.loads((separate / '.cinema-stream.json').read_text())
+            self.assertEqual(state['audio_tracks'], 2)
+            master = (separate / 'stream/index.m3u8').read_text()
+            self.assertIn('DEFAULT=YES,LANGUAGE="ja"', master)
+            self.assertIn('DEFAULT=NO,LANGUAGE="fr"', master)
+            self.assertNotIn('LANGUAGE="en"', master)
+            self.assertTrue((separate / 'stream/init_a1.mp4').is_file())
+            self.assertEqual((separate / '.cinema-audio-formats').read_text().strip(), '137+140-ja+140-fr')
             output = Path(state['path'])
             self.assertTrue(output.is_relative_to(separate / 'Movies'))
             probe = json.loads(subprocess.check_output([
-                'ffprobe', '-v', 'error', '-show_entries', 'format=duration:stream=codec_name',
+                'ffprobe', '-v', 'error',
+                '-show_entries', 'format=duration:stream=codec_name:stream_tags=language:stream_disposition=default',
                 '-of', 'json', str(output)
             ]))
             self.assertEqual({s['codec_name'] for s in probe['streams']}, {'h264', 'aac'})
+            audible = [s for s in probe['streams'] if s['codec_name'] == 'aac']
+            self.assertEqual([s['tags']['language'] for s in audible], ['jpn', 'fra'])
+            self.assertEqual([s['disposition']['default'] for s in audible], [1, 0])
             self.assertAlmostEqual(float(probe['format']['duration']), 4, delta=.2)
 
 

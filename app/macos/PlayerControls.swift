@@ -153,6 +153,13 @@ struct PlayerControls: View {
 
     private var tracks: some View {
         Menu {
+            if playback.audioTracks.count > 1 {
+                Section("Pistes audio") {
+                    ForEach(playback.audioTracks.indices, id: \.self) { index in
+                        track(playback.audioTracks[index], captions: false)
+                    }
+                }
+            }
             if playback.hasSidecar || !playback.captionTracks.isEmpty {
                 Section("Sous-titres") {
                     Button {
@@ -173,15 +180,8 @@ struct PlayerControls: View {
                     }
                 }
             }
-            if playback.audioTracks.count > 1 {
-                Section("Piste audio") {
-                    ForEach(playback.audioTracks.indices, id: \.self) { index in
-                        track(playback.audioTracks[index], captions: false)
-                    }
-                }
-            }
         } label: {
-            Label("Audio et sous-titres", systemImage: "captions.bubble")
+            Label("Audio et sous-titres", systemImage: playback.audioTracks.count > 1 ? "waveform" : "captions.bubble")
                 .labelStyle(.iconOnly)
         }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()

@@ -20,8 +20,10 @@ def size(value):
     except (ValueError, OverflowError):
         return 0
 
-destination, total, video, audio, combined_id, video_id, audio_id = sys.argv[1:]
-estimated_size = max(size(total), size(video) + size(audio))
+destination, total, video, audio, combined_id, video_id, audio_id, *alternates = sys.argv[1:]
+formats = [(video_id, size(video)), (audio_id, size(audio))] if video_id != '-' and audio_id != '-' else [(combined_id, size(total))]
+formats.extend((ident, size(value)) for ident, value in zip(alternates[::2], alternates[1::2]) if ident != '-')
+estimated_size = max(size(total), sum(weight for _, weight in formats))
 # ffmpeg can need room for the input streams and the merged output at once.
 reserve = size(os.environ.get('YT_CINEMA_RESERVE_BYTES', 512 * 1024**2))
 required = max(512 * 1024**2, reserve) + 2 * estimated_size
@@ -29,7 +31,6 @@ available = shutil.disk_usage(destination).free
 if available < required:
     print(f"CINEMA_DISK_REQUIRED {required} {available}", file=sys.stderr)
     sys.exit(1)
-formats = [(video_id, size(video)), (audio_id, size(audio))] if video_id != '-' and audio_id != '-' else [(combined_id, size(total))]
 Path(destination).parent.joinpath('.cinema-formats.json').write_text(
     json.dumps({'combined': combined_id, 'formats': formats}), encoding='utf-8')
 PYTHON
@@ -61,15 +62,27 @@ if [[ "${YT_CINEMA_STREAM:-0}" == 1 ]]; then
   ((${#URLS[@]} == 1)) || { echo "La lecture progressive attend une seule vidéo." >&2; exit 2; }
   exec python3 "${SCRIPT_DIR}/ytmp4-stream.py" "${URLS[0]}"
 fi
-OPTS=(--paths "$OUT_DIR" --newline --concurrent-fragments 8 --format-sort lang --format 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=avc1]+bestaudio/best[ext=mp4]/best' --merge-output-format mp4 --remux-video mp4 --embed-metadata --embed-thumbnail --write-thumbnail --convert-thumbnails jpg -o "%(title)s/%(title)s.%(ext)s" --exec "after_move:python3 \"$PAGE_HOOK\" %(filepath)q")
+FORMAT='bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/bestvideo[vcodec^=avc1]+bestaudio/best[ext=mp4]/best'
+OPTS=(--paths "$OUT_DIR" --newline --concurrent-fragments 8 --format-sort lang --merge-output-format mp4 --remux-video mp4 --embed-metadata --embed-thumbnail --write-thumbnail --convert-thumbnails jpg -o "%(title)s/%(title)s.%(ext)s" --exec "after_move:python3 \"$PAGE_HOOK\" %(filepath)q")
 if [[ "${YT_CINEMA_PROGRESS:-0}" == 1 ]]; then
+  # A fallback from HLS keeps the same alternate audio formats in the direct download.
+  if [[ -f "$BASE_DIR/.cinema-audio-formats" ]] && IFS= read -r audio_formats < "$BASE_DIR/.cinema-audio-formats" &&
+     [[ "$audio_formats" =~ ^[[:alnum:]_.-]+(\+[[:alnum:]_.-]+)+$ ]]; then
+    FORMAT="$audio_formats/$FORMAT"
+    OPTS+=(--audio-multistreams --extractor-args 'youtube:lang=fr')
+  fi
   OPTS+=(--progress --progress-delta 0.5
     --match-filters 'live_status !=? is_live & live_status !=? is_upcoming & live_status !=? post_live'
     --progress-template 'download:CINEMA_MEDIA %(info.format_id)j %(progress._percent)j %(progress.status)s')
   printf -v cinema_script '%q' "$0"
   printf -v cinema_output '%q' "$OUT_DIR"
-  OPTS+=(--exec "before_dl:bash $cinema_script --cinema-check-space $cinema_output %(filesize,filesize_approx|0)q %(requested_formats.0.filesize,requested_formats.0.filesize_approx|0)q %(requested_formats.1.filesize,requested_formats.1.filesize_approx|0)q %(format_id|-)q %(requested_formats.0.format_id|-)q %(requested_formats.1.format_id|-)q")
+  space_check="before_dl:bash $cinema_script --cinema-check-space $cinema_output %(filesize,filesize_approx|0)q %(requested_formats.0.filesize,requested_formats.0.filesize_approx|0)q %(requested_formats.1.filesize,requested_formats.1.filesize_approx|0)q %(format_id|-)q %(requested_formats.0.format_id|-)q %(requested_formats.1.format_id|-)q"
+  for index in 2 3 4; do
+    space_check+=" %(requested_formats.$index.format_id|-)q %(requested_formats.$index.filesize,requested_formats.$index.filesize_approx|0)q"
+  done
+  OPTS+=(--exec "$space_check")
 fi
+OPTS+=(--format "$FORMAT")
 ((NO_ARCHIVE)) || OPTS+=(--download-archive "$LOG_DIR/archive.txt")
 ((PLAYLIST)) || OPTS+=(--no-playlist)
 if ((SUBS)); then

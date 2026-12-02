@@ -102,7 +102,9 @@ class MediaRoutes:
 
     def send_stream(self, route):
         match = re.fullmatch(
-            r"/api/stream/([0-9a-f]{16})/(index\.m3u8|init\.mp4|segment[0-9]{6}\.m4s)",
+            r"/api/stream/([0-9a-f]{16})/(?:"
+            r"(index\.m3u8|rendition_(?:video|a[0-3])\.m3u8|init(?:_(?:video|a[0-3]))?\.mp4"
+            r"|segment(?:_(?:video|a[0-3])_)?[0-9]{6}\.m4s))",
             route,
         )
         if not match:

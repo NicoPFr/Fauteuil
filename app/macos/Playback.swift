@@ -43,6 +43,7 @@ final class Playback: ObservableObject {
     private var cues: [SubtitleCue] = []
     private var trackLoad: Task<Void, Never>?
     private var audioGroup: AVMediaSelectionGroup?
+    private var chosenAudioLanguage: String?
     private var captionGroup: AVMediaSelectionGroup?
     private var checkpoint: Double = 0
     private var preferredSpeed: Float = 1
@@ -289,6 +290,12 @@ final class Playback: ObservableObject {
             captionGroup = legible
             audioTracks = audible?.options ?? []
             captionTracks = legible?.options ?? []
+            if let audible, audible.options.count > 1 {
+                let choice = chosenAudioLanguage.flatMap { language in
+                    audible.options.first { $0.extendedLanguageTag == language }
+                }
+                if let option = choice ?? audible.defaultOption { item.select(option, in: audible) }
+            }
         }
     }
 
@@ -300,6 +307,7 @@ final class Playback: ObservableObject {
     func selectTrack(_ track: AVMediaSelectionOption?, captions: Bool) {
         guard let group = captions ? captionGroup : audioGroup else { return }
         if captions && track != nil && subtitlesEnabled { toggleSubtitles() }
+        if !captions { chosenAudioLanguage = track?.extendedLanguageTag }
         player.currentItem?.select(track, in: group)
         objectWillChange.send()
     }
@@ -395,6 +403,12 @@ final class Playback: ObservableObject {
 
     private func reset() {
         sequence = UUID()
+        trackLoad?.cancel()
+        chosenAudioLanguage = nil
+        audioGroup = nil
+        captionGroup = nil
+        audioTracks = []
+        captionTracks = []
         stopAutoplay()
         endingLookup?.cancel()
         endingLookup = nil
