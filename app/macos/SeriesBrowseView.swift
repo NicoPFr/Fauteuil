@@ -293,10 +293,7 @@ private struct SeriesSpotlight: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(CinemaPalette.copper)
                 }
-                Text(entry.group.title)
-                    .font(CinemaPalette.display(41))
-                    .tracking(-1.3).lineLimit(2).minimumScaleFactor(0.65)
-                    .accessibilityAddTraits(.isHeader)
+                CinemaHeadline(text: entry.group.title, style: .detail)
                 let count = entry.group.videos.isEmpty ? "En attente d’épisodes" : entry.group.subtitle
                 let meta = [entry.group.theme, count, suggested?.episodeLabel].compactMap { $0 }
                 Text(meta.joined(separator: " · ")).font(.callout.weight(.medium))

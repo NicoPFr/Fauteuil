@@ -129,7 +129,7 @@ struct CoverButton: View {
                     Cover(api: api, path: path).frame(width: 96, height: 54)
                         .clipShape(RoundedRectangle(cornerRadius: 5))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(title).font(.callout.weight(.semibold)).lineLimit(1)
+                        CatalogueCardTitle(text: title)
                         if !subtitle.isEmpty { Text(subtitle).font(.caption).foregroundStyle(CinemaPalette.quiet).lineLimit(1) }
                     }
                     Spacer(minLength: 8)
@@ -179,7 +179,7 @@ struct CoverButton: View {
                                 .strokeBorder(season.palette.ribbon.opacity(hovering ? 0.75 : 0.15))
                         }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(CinemaPalette.light).lineLimit(2)
+                        CatalogueCardTitle(text: title, uniformHeight: true)
                         if !subtitle.isEmpty { Text(subtitle).font(.system(size: 11)).foregroundStyle(CinemaPalette.quiet).lineLimit(1) }
                     }
                     .padding(.horizontal, 1)
@@ -219,7 +219,7 @@ struct ResumeShelfTile: View {
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 9))
                         .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(hovering ? CinemaPalette.copper : CinemaPalette.line) }
-                    Text(video.title).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                    CatalogueCardTitle(text: video.title, uniformHeight: true)
                     if let remaining = video.remainingLabel {
                         Text(remaining).font(.caption).foregroundStyle(CinemaPalette.quiet)
                     }

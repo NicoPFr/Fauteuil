@@ -11,19 +11,21 @@ struct CinemaInvitation<Actions: View>: View {
 
     var body: some View {
         let wide = width >= 725
+        let captionWidth = wide ? min(width * 0.53, 530) : width
+        let inset: CGFloat = wide ? 28 : 15
         VStack(alignment: .leading, spacing: 15) {
             SeasonalSeal(season: season, size: 33)
-            Text(title).font(CinemaPalette.title(wide ? 72 : 54)).tracking(-2.2)
-                .accessibilityAddTraits(.isHeader)
+            CinemaHeadline(text: title, style: .feature)
             Text(subtitle)
                 .font(.system(size: 15)).foregroundStyle(CinemaPalette.quiet)
                 .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             actions().padding(.top, 5)
         }
-        .padding(.horizontal, wide ? 28 : 15)
+        .environment(\.cinemaCaptionWidth, max(0, captionWidth - inset * 2))
+        .padding(.horizontal, inset)
         .padding(.bottom, 25)
         .padding(.top, wide ? 22 : 120)
-        .frame(width: wide ? min(width * 0.53, 530) : width, alignment: .leading)
+        .frame(width: captionWidth, alignment: .leading)
         .frame(maxWidth: .infinity, minHeight: wide ? 375 : nil, alignment: .bottomLeading)
         .background(alignment: .topTrailing) {
             artwork(wide: wide).frame(width: wide ? width * 0.82 : width, height: wide ? nil : 216)

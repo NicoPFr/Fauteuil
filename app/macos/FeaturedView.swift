@@ -36,11 +36,7 @@ struct FeaturedView: View {
             }
             .foregroundStyle(season.palette.ribbon)
             VStack(alignment: .leading, spacing: 10) {
-                Text(video.title)
-                    .font(CinemaPalette.title(wide ? 69 : 51))
-                    .tracking(-2.2).lineLimit(3).minimumScaleFactor(0.68)
-                    .shadow(color: .black.opacity(0.9), radius: 12, y: 3)
-                    .accessibilityAddTraits(.isHeader)
+                CinemaHeadline(text: video.title, style: .feature, maxLines: 4)
                 MetadataLine(video: video)
                 if video.viewingState == .inProgress, let subtitle = video.remainingLabel, let progress = video.progress {
                     HStack(spacing: 10) {
@@ -101,10 +97,19 @@ struct MetadataLine: View {
     var showChannel = true
 
     var body: some View {
-        let metadata = [showChannel ? video.channel : nil, video.genre, video.durationLabel]
-            .compactMap { $0 }.filter { !$0.isEmpty }
-        HStack(spacing: 9) {
-            if !metadata.isEmpty { Text(metadata.joined(separator: "   ·   ")).lineLimit(2) }
+        let channel = showChannel ? video.channel.map(CinemaCopy.label) : nil
+        let facts = [video.genre.map(CinemaCopy.label), video.durationLabel].compactMap { $0 }.filter { !$0.isEmpty }
+        let summary = ([channel].compactMap { $0 }.filter { !$0.isEmpty } + facts).joined(separator: " · ")
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if !summary.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    Text(summary).fixedSize()
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let channel, !channel.isEmpty { Text(channel).lineLimit(2) }
+                        if !facts.isEmpty { Text(facts.joined(separator: " · ")).lineLimit(2) }
+                    }.fixedSize(horizontal: false, vertical: true)
+                }
+            }
             if video.offline {
                 Image(systemName: "arrow.down.circle.fill").foregroundStyle(CinemaPalette.copper)
                     .accessibilityLabel("Disponible hors ligne").help("Disponible hors ligne")

@@ -125,7 +125,10 @@ final class CinemaAtmosphere: ObservableObject {
         let next = CinemaSeason.forDate()
         guard next != season || forceIcon else { return }
         season = next
-        if let icon = dockIcon() { NSApp.applicationIconImage = icon }
+        if let icon = SeasonalAppIcon.image(for: next) {
+            NSApp.applicationIconImage = icon
+            NSApp.dockTile.display()
+        }
     }
 
     func playEntrance() {
@@ -142,33 +145,6 @@ final class CinemaAtmosphere: ObservableObject {
     func stopSound() {
         sound?.stop()
         sound = nil
-    }
-
-    private func dockIcon() -> NSImage? {
-        guard let base = NSImage(named: NSImage.Name("Fauteuil")) else { return nil }
-        let size = NSSize(width: 512, height: 512)
-        let image = NSImage(size: size)
-        image.lockFocus()
-        defer { image.unlockFocus() }
-        base.draw(in: CGRect(origin: .zero, size: size))
-        guard let context = NSGraphicsContext.current?.cgContext else { return nil }
-        let medallion = CGRect(x: 344, y: 54, width: 126, height: 126)
-        context.setFillColor(NSColor(season.palette.ink).cgColor)
-        context.fillEllipse(in: medallion)
-        context.setStrokeColor(NSColor(season.palette.metal).cgColor)
-        context.setLineWidth(4)
-        context.strokeEllipse(in: medallion.insetBy(dx: 4, dy: 4))
-        context.strokeEllipse(in: medallion.insetBy(dx: 12, dy: 12))
-        let etching = medallion.insetBy(dx: 19, dy: 19)
-        context.translateBy(x: 0, y: etching.midY * 2)
-        context.scaleBy(x: 1, y: -1)
-        context.addPath(SeasonEmblem(season: season).path(in: etching).cgPath)
-        context.setStrokeColor(NSColor(season.palette.ribbon).cgColor)
-        context.setLineWidth(4)
-        context.setLineCap(.round)
-        context.setLineJoin(.round)
-        context.strokePath()
-        return image
     }
 }
 

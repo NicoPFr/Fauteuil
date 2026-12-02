@@ -11,6 +11,8 @@ struct NativeSmoke {
         Task {
             do {
                 try testSeasonCalendar()
+                try testSeasonalIcons()
+                try testCinemaCopy()
                 try testRankedProgramme()
                 try testOrangeTVNavigation()
                 try await testWindowedControls()
@@ -50,6 +52,34 @@ struct NativeSmoke {
             let date = iso.date(from: text)!
             try require(CinemaSeason.forDate(date, timeZone: paris) == expected, "Saison incorrecte le \(text).")
         }
+    }
+
+    private static func testSeasonalIcons() throws {
+        var images = Set<Data>()
+        for season in CinemaSeason.allCases {
+            guard let icon = SeasonalAppIcon.image(for: season),
+                  let pixels = icon.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  let data = pixels.dataProvider?.data else {
+                throw CatalogueAPI.Failure(text: "L’icône saisonnière ne peut pas être rendue.")
+            }
+            let bitmap = NSBitmapImageRep(cgImage: pixels)
+            try require(bitmap.pixelsWide == 512 && bitmap.pixelsHigh == 512
+                        && bitmap.colorAt(x: 0, y: 0)?.alphaComponent == 0,
+                        "L’icône du Dock doit rester nette et entourée de transparence.")
+            if let seat = bitmap.colorAt(x: 256, y: 256)?.usingColorSpace(.deviceRGB) {
+                try require(seat.redComponent > seat.greenComponent + 0.25, "Le fauteuil doit rester rouge au centre de l’icône.")
+            }
+            images.insert(data as Data)
+        }
+        try require(images.count == CinemaSeason.allCases.count, "Chaque saison doit fournir une illustration distincte.")
+    }
+
+    private static func testCinemaCopy() throws {
+        try require(CinemaCopy.label("  Épisode  12\n : les falaises   !  ") == "Épisode 12\u{202F}: les falaises\u{202F}!",
+                    "Les titres doivent pouvoir revenir à la ligne sans conserver les espaces du catalogue.")
+        let detail = CinemaHeadline.Style.detail
+        try require(detail.pointSize(240) < detail.pointSize(430) && detail.pointSize(1_200) == 59,
+                    "La taille du titre doit suivre sa colonne et rester bornée.")
     }
 
     private static func testRankedProgramme() throws {

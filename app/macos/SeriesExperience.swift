@@ -82,17 +82,17 @@ struct SeriesExperience: View {
                 Button("Retour", systemImage: "chevron.left", action: back)
                     .buttonStyle(CinemaButtonStyle(prominent: false))
                     .keyboardShortcut(.escape, modifiers: [])
-                Text(collection.title).font(CinemaPalette.title(wide ? 61 : 48))
-                    .tracking(-1.3).lineLimit(2).minimumScaleFactor(0.65)
-                    .accessibilityAddTraits(.isHeader)
+                CinemaHeadline(text: collection.title, style: .detail)
                 if let channel = suggested?.channel, !channel.isEmpty {
                     Text(channel).font(.callout).foregroundStyle(CinemaPalette.quiet)
                 }
                 if let suggested {
                     if let label = suggested.episodeLabel {
-                        Text(label + " · " + suggested.title).font(.callout.weight(.medium)).lineLimit(1)
+                        Text(label + " · " + CinemaCopy.label(suggested.title)).font(.callout.weight(.medium))
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     } else {
-                        Text(suggested.title).font(.callout.weight(.medium)).lineLimit(1)
+                        Text(CinemaCopy.label(suggested.title)).font(.callout.weight(.medium))
+                            .lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }
                     if suggested.viewingState == .inProgress, let remaining = suggested.remainingLabel {
                         Text(remaining).font(.caption).foregroundStyle(CinemaPalette.quiet)
@@ -137,7 +137,7 @@ private struct EpisodeRow: View {
                         if let episode = video.episodeNumber {
                             Text("Épisode \(episode)").font(.caption.weight(.semibold)).foregroundStyle(CinemaPalette.copper)
                         }
-                        Text(video.title).font(.system(size: wide ? 16 : 13, weight: .semibold)).lineLimit(2)
+                        CatalogueCardTitle(text: video.title)
                         if wide, let description = video.description, !description.isEmpty {
                             Text(description).font(.caption).foregroundStyle(CinemaPalette.quiet).lineLimit(1)
                         }

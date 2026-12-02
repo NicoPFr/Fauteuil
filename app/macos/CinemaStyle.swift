@@ -63,8 +63,77 @@ func primaryButton(_ title: String, icon: String, action: @escaping () -> Void) 
 }
 
 func sectionHeading(_ title: String) -> some View {
-    Text(title).font(CinemaPalette.display(26))
+    Text(CinemaCopy.label(title)).font(CinemaPalette.display(26))
         .tracking(-0.45).accessibilityAddTraits(.isHeader)
+}
+
+enum CinemaCopy {
+    static func label(_ text: String) -> String {
+        [":", ";", "!", "?"].reduce(text.split(whereSeparator: \.isWhitespace).joined(separator: " ")) { value, mark in
+            value.replacingOccurrences(of: " " + mark, with: "\u{202F}" + mark)
+        }
+    }
+}
+
+private struct CinemaCaptionWidthKey: EnvironmentKey { static let defaultValue: CGFloat? = nil }
+
+extension EnvironmentValues {
+    var cinemaCaptionWidth: CGFloat? {
+        get { self[CinemaCaptionWidthKey.self] }
+        set { self[CinemaCaptionWidthKey.self] = newValue }
+    }
+}
+
+struct CinemaHeadline: View {
+    enum Style {
+        case feature, detail, page
+
+        func pointSize(_ width: CGFloat) -> CGFloat {
+            let range: ClosedRange<CGFloat>
+            let ratio: CGFloat
+            switch self {
+            case .feature: range = 35...68; ratio = 0.119
+            case .detail: range = 34...59; ratio = 0.112
+            case .page: range = 33...54; ratio = 0.093
+            }
+            return min(range.upperBound, max(range.lowerBound, width * ratio))
+        }
+    }
+
+    let text: String
+    let style: Style
+    var maxLines: Int? = nil
+    @Environment(\.catalogueWidth) private var viewport
+    @Environment(\.cinemaCaptionWidth) private var captionWidth
+
+    var body: some View {
+        let label = CinemaCopy.label(text)
+        let reduction = min(1, max(0.72, sqrt(58.0 / Double(max(1, label.count)))))
+        let size = max(31, style.pointSize(captionWidth ?? viewport) * reduction)
+        Text(label)
+            .font(CinemaPalette.title(size))
+            .tracking(-size * 0.027)
+            .foregroundStyle(CinemaPalette.light)
+            .lineLimit(maxLines)
+            .fixedSize(horizontal: false, vertical: true)
+            .layoutPriority(1)
+            .accessibilityAddTraits(.isHeader)
+            .help(label)
+    }
+}
+
+struct CatalogueCardTitle: View {
+    let text: String
+    var uniformHeight = false
+    @ScaledMetric(relativeTo: .callout) private var size = 14.0
+
+    var body: some View {
+        Text(CinemaCopy.label(text))
+            .font(.system(size: size, weight: .semibold))
+            .foregroundStyle(CinemaPalette.light)
+            .lineLimit(2, reservesSpace: uniformHeight)
+            .fixedSize(horizontal: false, vertical: true)
+    }
 }
 
 @MainActor private enum TheatreArtwork {
@@ -109,15 +178,15 @@ struct ProgrammeHeader: View {
             VStack(alignment: .leading, spacing: 8) {
                 Capsule().fill(season.palette.metal).frame(width: 32, height: 2)
                     .accessibilityHidden(true)
-                Text(title).font(CinemaPalette.title(width < 580 ? 42 : 53)).tracking(-1.8)
-                    .lineLimit(2).minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
+                CinemaHeadline(text: title, style: .page)
+                    .environment(\.cinemaCaptionWidth, max(0, width - 77))
                 if let subtitle {
                     Text(subtitle).font(.callout).foregroundStyle(CinemaPalette.light.opacity(0.86))
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 0)
-            SeasonalSeal(season: season, size: 44)
+            SeasonalSeal(season: season, size: width < 550 ? 34 : 44)
         }
         .padding(.horizontal, 5).padding(.vertical, 19)
         .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
@@ -145,11 +214,14 @@ struct FilmFeature<Caption: View>: View {
 
     var body: some View {
         let frameHeight = min(pictureHeight, width * 0.56)
+        let captionWidth = wide ? min(635, width * captionFraction) : width
+        let inset: CGFloat = wide ? 28 : 15
         caption()
-            .padding(.horizontal, wide ? 28 : 15)
+            .environment(\.cinemaCaptionWidth, max(0, captionWidth - inset * 2))
+            .padding(.horizontal, inset)
             .padding(.bottom, wide ? 32 : 16)
             .padding(.top, wide ? 28 : frameHeight * 0.67)
-            .frame(width: wide ? min(635, width * captionFraction) : width, alignment: .leading)
+            .frame(width: captionWidth, alignment: .leading)
             .frame(maxWidth: .infinity, minHeight: wide ? pictureHeight : nil, alignment: .bottomLeading)
             .background(alignment: .top) {
                 if wide { still }
@@ -167,8 +239,15 @@ struct FilmFeature<Caption: View>: View {
             .frame(width: geometry.size.width * (wide ? 0.87 : 1), height: geometry.size.height)
             .overlay {
                 if wide {
-                    LinearGradient(colors: [CinemaPalette.background.opacity(0.61), .clear],
-                                   startPoint: .bottomLeading, endPoint: .topTrailing)
+                    LinearGradient(stops: [
+                        .init(color: .black.opacity(0.86), location: 0),
+                        .init(color: .black.opacity(0.75), location: 0.42),
+                        .init(color: .clear, location: 0.79),
+                    ], startPoint: .leading, endPoint: .trailing)
+                } else {
+                    LinearGradient(stops: [.init(color: .clear, location: 0.34),
+                                           .init(color: .black.opacity(0.8), location: 1)],
+                                   startPoint: .top, endPoint: .bottom)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .trailing)

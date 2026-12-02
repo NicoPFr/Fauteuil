@@ -132,11 +132,8 @@ struct CatalogueView: View {
             go(.home)
         } label: {
             HStack(spacing: 7) {
-                if let icon = NSImage(named: NSImage.Name("Fauteuil")) {
-                    Image(nsImage: icon).resizable().scaledToFit().frame(width: 33, height: 33)
-                        .overlay(alignment: .bottomTrailing) {
-                            SeasonalSeal(season: season, size: 18).offset(x: 4, y: 3)
-                        }
+                if let icon = SeasonalAppIcon.image(for: season) ?? NSImage(named: NSImage.Name("Fauteuil")) {
+                    Image(nsImage: icon).resizable().scaledToFit().frame(width: 36, height: 36)
                 } else {
                     Image(systemName: "sofa.fill").foregroundStyle(CinemaPalette.copper).frame(width: 27)
                 }
@@ -286,7 +283,7 @@ struct CatalogueView: View {
                     HStack(spacing: 10) {
                         Cover(api: model.api, path: video.thumbnail).frame(width: 48, height: 28)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
-                        Text(video.title).lineLimit(1)
+                        CatalogueCardTitle(text: video.title)
                         Spacer(minLength: 0)
                     }.padding(6).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -588,15 +585,13 @@ struct CatalogueView: View {
 
     private func detailActions(_ video: Video) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(video.title).font(CinemaPalette.title(57)).tracking(-1.7)
-                .lineLimit(3).minimumScaleFactor(0.70).accessibilityAddTraits(.isHeader)
-                .shadow(color: .black.opacity(0.82), radius: 12, y: 3)
+            CinemaHeadline(text: video.title, style: .detail)
             if let series = model.seriesGroup(for: video) {
                 Button {
                     model.openSeries(series, from: video)
                 } label: {
-                    Label(series.title, systemImage: "rectangle.stack")
-                        .font(.callout.weight(.semibold)).lineLimit(1)
+                    Label(CinemaCopy.label(series.title), systemImage: "rectangle.stack")
+                        .font(.callout.weight(.semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }.buttonStyle(.plain).foregroundStyle(CinemaPalette.copper)
                     .help("Voir tous les épisodes de la série")
             }

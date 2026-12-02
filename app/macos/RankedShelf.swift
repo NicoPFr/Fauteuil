@@ -70,7 +70,7 @@ private struct RankedCard: View {
         Button(action: open) {
             VStack(alignment: .leading, spacing: 7) {
                 poster
-                Text(video.title).font(.system(size: 14, weight: .semibold)).lineLimit(2, reservesSpace: true)
+                CatalogueCardTitle(text: video.title, uniformHeight: true)
                 if let views {
                     Text("\(views.formatted(.number.notation(.compactName))) vues")
                         .font(.caption).foregroundStyle(CinemaPalette.quiet)
