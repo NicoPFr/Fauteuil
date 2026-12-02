@@ -12,6 +12,7 @@ from fauteuil.catalogue.series import EXTRA, hints, normalized, numbers, program
 from fauteuil.catalogue.metadata import store_videos
 from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
 from fauteuil.storage.database import connect, db
+from fauteuil.youtube.episode_alerts import record_episode_alerts
 
 CHECK_INTERVAL = 30 * 60
 MAX_FOLLOWS = 10
@@ -247,7 +248,17 @@ def refresh_series(profile, force=False):
                 store_videos(connection, [matched for _, matched in matches])
                 (season, episode), video = newest
                 previous_season, _, _ = numbers(series["episode_title"] or "")
-                if (season, episode) > (previous_season or 0, series["episode"]):
+                previous = (previous_season or 0, series["episode"])
+                if (season, episode) > previous:
+                    if series["video_id"] and series["episode"] > 0:
+                        releases = {}
+                        for slot, matched in matches:
+                            if slot > previous:
+                                releases.setdefault(slot, matched["id"])
+                        record_episode_alerts(connection, profile, (
+                            (ident, series["title"], slot[0], slot[1])
+                            for slot, ident in releases.items()
+                        ), timestamp)
                     connection.execute(
                         "update followed_series set episode=?, video_id=? where id=? and profile=?",
                         (episode, video["id"], series["id"], profile),

@@ -7,6 +7,7 @@ from fauteuil.catalogue.details import title_details
 from fauteuil.catalogue.metadata import recent_searches
 from fauteuil.downloads.client import DownloadServiceUnavailable
 from fauteuil.storage.database import active_profile, connect, db
+from fauteuil.youtube.episode_alerts import episode_alerts, update_episode_alerts
 from fauteuil.youtube.playlists import (
     load_playlist,
     playlist_entries,
@@ -24,6 +25,20 @@ from fauteuil.youtube.series_discovery import discover_series
 
 
 class YoutubeRoutes:
+    def series_alerts(self, url):
+        if not self.native_request():
+            return self.send_error(403)
+        profile = active_profile()
+        return self.send_json({"profile": profile, "items": episode_alerts(profile)})
+
+    def set_series_alerts(self, data):
+        if not self.native_request():
+            return self.send_error(403)
+        profile = active_profile()
+        if data.get("profile") != profile:
+            return self.send_json({"error": "Le profil actif a changé."})
+        return self.send_json({"profile": profile, "items": update_episode_alerts(profile, data)})
+
     def series_updates(self, url):
         return self.send_json({"items": followed_series(active_profile())})
 

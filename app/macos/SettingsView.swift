@@ -173,7 +173,11 @@ struct SeriesForm: View {
                 Button("Suivre") {
                     Task {
                         await model.command("api/series/follow", body: ["title": title, "channel": channel])
-                        if model.failure == nil { title = ""; channel = "" }
+                        if model.failure == nil {
+                            title = ""
+                            channel = ""
+                            await model.refreshEpisodes()
+                        }
                     }
                 }.disabled(title.isEmpty || channel.isEmpty)
                 Button("Actualiser les épisodes suivis") { Task { await model.refreshEpisodes(force: true) } }

@@ -1,3 +1,5 @@
+from http.client import HTTPConnection
+import json
 from unittest.mock import patch
 from urllib.parse import urlencode
 
@@ -5,6 +7,7 @@ from fauteuil.catalogue.metadata import add
 from fauteuil.catalogue.series import programme_key
 from fauteuil.catalogue.taxonomy import youtube_metadata
 from fauteuil.media.library import local_youtube_file
+from fauteuil.youtube.episode_alerts import episode_alerts
 from gateway_fixture import GatewayTestCase
 
 
@@ -267,6 +270,82 @@ class SeriesTest(GatewayTestCase):
             self.request("/api/series/check", {})
             (current,) = self.request("/api/series/check", {"force": True})["items"]
         self.assertEqual(current["video"]["id"], new["id"])
+        self.assertEqual([item["id"] for item in episode_alerts("default")], [new["id"]])
+
+    def test_follow_alerts_persist_without_duplicates_and_native_read_is_profile_local(self):
+        self.request("/api/series/follow", {"title": "Carnet des mers", "channel": "@StudioTest"})
+        episodes = [
+            {"id": letter * 11, "title": f"Carnet des mers | Ép. {number} | Au port", "duration": 900}
+            for number, letter in enumerate("abc", start=1)
+        ]
+        with patch("fauteuil.youtube.series.recent_uploads", side_effect=[
+            {"entries": episodes[:1]}, {"entries": episodes}, {"entries": episodes}
+        ]):
+            self.request("/api/series/check", {})
+            self.assertEqual(episode_alerts("default"), [])
+            self.request("/api/series/check", {"force": True})
+            self.request("/api/series/check", {"force": True})
+        found = episode_alerts("default")
+        self.assertEqual([alert["id"] for alert in found], ["ccccccccccc", "bbbbbbbbbbb"])
+        self.assertFalse(any(alert["read"] or alert["delivered"] for alert in found))
+
+        self.enterContext(patch.dict("os.environ", {"CINEMA_IMPORT_TOKEN": "fixture-native"}))
+        client = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+        self.addCleanup(client.close)
+        client.request("GET", "/api/series/alerts")
+        rejected = client.getresponse()
+        self.assertEqual(rejected.status, 403)
+        rejected.read()
+
+        def mark(payload):
+            client.request("POST", "/api/series/alerts", json.dumps(payload), {
+                "X-Cinema-Import": "fixture-native", "Content-Type": "application/json",
+            })
+            return json.loads(client.getresponse().read())
+
+        summary = mark({"profile": "default", "read": "ccccccccccc", "delivered": ["bbbbbbbbbbb"]})
+        self.assertTrue(summary["items"][0]["read"])
+        self.assertTrue(summary["items"][1]["delivered"])
+        self.assertFalse(summary["items"][1]["read"])
+        self.request("/api/profiles", {"name": "Autre"})
+        self.assertIn("error", mark({"profile": "default", "read": True}))
+        self.assertFalse(episode_alerts("default")[1]["read"])
+
+    def test_recent_detected_series_alerts_for_new_number_but_not_archive_gap(self):
+        channel = "UC" + "a" * 22
+        sample = [
+            {"id": letter * 11, "title": f"Carnet des mers | Ép. {number} | Au port",
+             "duration": 900, "channel": "Studio des mers", "channel_id": channel}
+            for number, letter in enumerate("abcd", start=1)
+        ]
+        add([sample[0], sample[2]])
+        self.request("/api/watchlist", {"id": sample[0]["id"]})
+        # A previous scan sets the watermark. The series can also grow via the feed.
+        with patch("fauteuil.youtube.series_discovery.recent_uploads", return_value={"entries": []}), \
+                patch("fauteuil.youtube.series_discovery.last_check", {}), \
+                patch("fauteuil.youtube.series_discovery.video_list", return_value={"entries": []}):
+            self.request("/api/series/check", {"detected": True})
+            self.assertEqual(episode_alerts("default"), [])
+            add([sample[1], sample[3]])
+            self.request("/api/series/check", {"detected": True, "force": True})
+        self.assertEqual([alert["id"] for alert in episode_alerts("default")], [sample[3]["id"]])
+
+    def test_unnumbered_series_alerts_only_for_newer_publications(self):
+        from fauteuil.youtube.episode_alerts import record_detected_series_alerts
+
+        series = {"series_id": "youtube:studio:journal", "series_label": "Journal des escales",
+                  "channel": "Studio des mers", "duration": 900}
+        initial = dict(series, id="aaaaaaaaaaa", title="La première escale",
+                       published_at="2026-11-18", watchlisted=True)
+        archived = dict(series, id="bbbbbbbbbbb", title="Une escale d’archives", published_at="2025-03-19")
+        release = dict(series, id="ccccccccccc", title="La nouvelle escale", published_at="2026-12-01")
+        record_detected_series_alerts("default", [initial])
+        self.assertEqual(episode_alerts("default"), [])
+        record_detected_series_alerts("default", [initial, archived, release])
+        record_detected_series_alerts("default", [initial, archived, release])
+        (alert,) = episode_alerts("default")
+        self.assertEqual(alert["id"], release["id"])
+        self.assertIsNone(alert["video"]["episode_number"])
 
     def test_repairs_archive_gaps_and_rejects_cross_channel_matches(self):
         publisher = "UC" + "b" * 22

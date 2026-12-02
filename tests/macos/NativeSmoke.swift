@@ -11,6 +11,7 @@ struct NativeSmoke {
         Task {
             do {
                 try testSeasonCalendar()
+                try testRankedProgramme()
                 try await testWindowedControls()
                 try await run()
                 print("PASS: native catalogue, search, AVKit playback, keyboard controls, return and saved position")
@@ -48,6 +49,25 @@ struct NativeSmoke {
             let date = iso.date(from: text)!
             try require(CinemaSeason.forDate(date, timeZone: paris) == expected, "Saison incorrecte le \(text).")
         }
+    }
+
+    private static func testRankedProgramme() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let sample = try decoder.decode([Video].self, from: Data("""
+        [
+          {"id":"a","title":"A","view_count":12},
+          {"id":"b","title":"B","view_count":1000},
+          {"id":"c","title":"C"},
+          {"id":"b","title":"B","view_count":1000}
+        ]
+        """.utf8))
+        let ranked = RankedProgramme(subscriptions: sample, trends: [])
+        try require(ranked.fromSubscriptions && ranked.videos.map(\.id) == ["b", "a"],
+                    "Les vues doivent classer les abonnements sans doublon.")
+        let charts = RankedProgramme(subscriptions: [sample[2]], trends: Array(sample.prefix(2)))
+        try require(!charts.fromSubscriptions && charts.videos.map(\.id) == ["a", "b"],
+                    "Les tendances doivent conserver l’ordre publié par YouTube.")
     }
 
     private static func videoSurface(in view: NSView) -> VideoSurface? {

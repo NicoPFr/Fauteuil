@@ -149,6 +149,8 @@ class LibraryRoutes:
             c.execute("delete from youtube_playlists where profile=?", (pid,))
             c.execute("delete from youtube_playlist_items where profile=?", (pid,))
             c.execute("delete from followed_series where profile=?", (pid,))
+            c.execute("delete from episode_alerts where profile=?", (pid,))
+            c.execute("delete from episode_alert_baselines where profile=?", (pid,))
             c.execute(
                 "update settings set value='default' where key='active_profile' and value=?",
                 (pid,),

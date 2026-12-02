@@ -178,14 +178,15 @@ class GoogleRoutes:
                     "part": "snippet,contentDetails",
                     "chart": "mostPopular",
                     "regionCode": "FR",
-                    "maxResults": 30,
+                    "maxResults": 50,
+                    "hl": "fr",
                 },
                 token,
             )
             items = []
             for v in data.get("items", []):
                 sn = v.get("snippet", {})
-                title = sn.get("title", "")
+                title = (sn.get("localized") or {}).get("title") or sn.get("title", "")
                 duration = iso_duration(v.get("contentDetails", {}).get("duration"))
                 if (
                     v.get("id")

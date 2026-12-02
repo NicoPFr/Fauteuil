@@ -186,6 +186,7 @@ struct CatalogueView: View {
                 if !wide { brand }
                 Spacer(minLength: 0)
                 if wide { searchField.frame(maxWidth: 310) }
+                EpisodeInboxButton(center: model.episodeAlerts, api: model.api, open: model.openEpisodeAlert)
                 Menu {
                     Button("Films", systemImage: "film") { go(.films) }
                     Button("Ajouter des vidéos…", systemImage: "plus") { model.importFiles?() }
@@ -368,6 +369,7 @@ struct CatalogueView: View {
                         .buttonStyle(CinemaButtonStyle(prominent: model.google?.connected == true))
                 }
             }
+            NewEpisodesShelf(center: model.episodeAlerts, api: model.api, open: model.openEpisodeAlert)
             rail("Reprendre la lecture", videos: resumed, resumed: true)
                 .task(id: nextToResume?.id) {
                     if let nextToResume { await model.api.warmPlayback(for: nextToResume) }
@@ -383,9 +385,10 @@ struct CatalogueView: View {
                 }.id("rail:Tes séries")
             }
             rail("Mes abonnements", videos: model.subscriptions)
+            RankedShelf(programme: RankedProgramme(subscriptions: model.subscriptions, trends: model.trends),
+                        api: model.api, open: { model.open(model.indexedViewingState(for: $0)) })
             followedShelf(model.followed)
             rail("Ajouts récents", videos: model.recent)
-            rail("À découvrir", videos: model.trends)
             if !model.playlists.isEmpty {
                 Shelf(title: "Playlists", items: model.playlists, cardWidth: 208) { playlist in playlistCard(playlist) }
                     .id("rail:Playlists")

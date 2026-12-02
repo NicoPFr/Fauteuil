@@ -18,6 +18,7 @@ from fauteuil.catalogue.series import (
 )
 from fauteuil.catalogue.views import library_items
 from fauteuil.storage.database import connect
+from fauteuil.youtube.episode_alerts import record_detected_series_alerts
 from fauteuil.youtube.series import CHECK_INTERVAL, recent_uploads, upload_videos, video_list
 
 
@@ -131,6 +132,7 @@ def check_source(job):
         programmes[programme_key(group.title)].append(group)
     found = {}
     archived = defaultdict(dict)
+    undated_releases = set()
 
     def collect(uploads, *, search=False):
         for video in upload_videos(uploads, resolved):
@@ -156,6 +158,8 @@ def check_source(job):
                     archived[(programme, slot, False)].setdefault(video["id"], candidate)
                 else:
                     found.setdefault(video["id"], candidate)
+                    if slot[1] is None and programme.dates and not published_date(candidate):
+                        undated_releases.add(video["id"])
             if len(continuations) == 1:
                 programme, slot = continuations[0]
                 archived[(programme, slot, True)].setdefault(video["id"], candidate)
@@ -190,8 +194,10 @@ def check_source(job):
         for vid, video in matches.items()
         if not published_date(video) and (continuation or not edition_year(video["title"]))
     )
-    needs_dates = list(dict.fromkeys([*sorted(anchors), *undated]))
+    needs_dates = list(dict.fromkeys([*sorted(anchors), *undated, *sorted(undated_releases)]))
     dates = upload_dates(needs_dates[:10]) if needs_dates else {}
+    for ident in undated_releases & dates.keys():
+        found[ident]["published_at"] = dates[ident]
     for (programme, slot, continuation), matches in archived.items():
         reference = programme.dates
         if not reference and (anchor := published_date({"published_at": dates.get(programme.seed)})):
@@ -225,6 +231,7 @@ def discover_series(profile, *, force=False, target=None):
         return
     try:
         items = library_items(profile)
+        record_detected_series_alerts(profile, items)
         sources = catalogue_sources(items, target)
         now = time.monotonic()
         candidates = []
@@ -239,6 +246,7 @@ def discover_series(profile, *, force=False, target=None):
             for _, source, groups in candidates[:MAX_SOURCES_PER_CHECK]
         ]
         known = {item["id"] for item in items}
+        catalogue_grew = False
         with ThreadPoolExecutor(max_workers=3) as pool:
             for job, (resolved, found, anchor_dates) in zip(jobs, pool.map(check_source, jobs)):
                 source, _, _ = job
@@ -247,6 +255,7 @@ def discover_series(profile, *, force=False, target=None):
                     last_check[key] = (now, RETRY_INTERVAL)
                     continue
                 new_items = [video for video in found if video["id"] not in known]
+                catalogue_grew = catalogue_grew or bool(new_items)
                 if resolved or found or anchor_dates:
                     with connect() as connection:
                         if resolved:
@@ -272,5 +281,7 @@ def discover_series(profile, *, force=False, target=None):
         for key, (checked, _) in tuple(last_check.items()):
             if now - checked >= CHECK_INTERVAL:
                 last_check.pop(key)
+        if catalogue_grew:
+            record_detected_series_alerts(profile, library_items(profile))
     finally:
         refresh_lock.release()

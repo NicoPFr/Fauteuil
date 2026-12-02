@@ -59,6 +59,7 @@ struct CatalogueGroup: Identifiable {
 final class CatalogueModel: ObservableObject {
     let api: CatalogueAPI
     let playback: Playback
+    let episodeAlerts = EpisodeAlertCenter()
     @Published var destination: Destination = .home
     @Published var query = ""
     @Published var searchTerm: String?
@@ -293,6 +294,7 @@ final class CatalogueModel: ObservableObject {
             let (videos, profiles) = try await (stored, account)
             library = videos
             self.profiles = profiles
+            episodeAlerts.useProfile(profiles.active)
             loading = false
         } catch {
             loading = false
@@ -304,6 +306,7 @@ final class CatalogueModel: ObservableObject {
         playlists = await storedPlaylists?.items ?? []
         followed = await storedSeries?.items ?? []
         if let value = await storedPreferences { preferences = value }
+        await episodeAlerts.reload(api)
     }
 
     func refreshFeed(force: Bool = false) {
@@ -458,6 +461,7 @@ final class CatalogueModel: ObservableObject {
             let updates: SeriesUpdates = try await api.post("api/series/check", body: body, timeout: 400)
             guard !Task.isCancelled, profiles?.active == updates.profile else { return }
             followed = updates.items
+            await episodeAlerts.reload(api)
             let items: [Video] = try await api.get("api/library")
             guard !Task.isCancelled, profiles?.active == updates.profile else { return }
             library = items
@@ -472,6 +476,12 @@ final class CatalogueModel: ObservableObject {
         } catch {
             if force { report(error) }
         }
+    }
+
+    func openEpisodeAlert(_ alert: EpisodeAlert) {
+        navigate(.home)
+        open(alert.video)
+        Task { await episodeAlerts.markRead(api, id: alert.id) }
     }
 
     func openSeries(_ group: CatalogueGroup, from video: Video) {
@@ -706,6 +716,7 @@ final class CatalogueModel: ObservableObject {
         defer { changingProfile = false }
         do {
             let _: APIReply = try await api.post("api/profiles/select", body: ["id": id])
+            episodeAlerts.useProfile(id)
             youtubeHistory = nil
             historyNotice = nil
             navigate(.home)

@@ -2,10 +2,11 @@ import AppKit
 import Darwin
 import SwiftUI
 import UniformTypeIdentifiers
+import UserNotifications
 
 @main
 @MainActor
-final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUserNotificationCenterDelegate {
     private var window: NSWindow?
     private var hosting: NSHostingView<CinemaSeasonWindow>?
     private let atmosphere = CinemaAtmosphere()
@@ -16,6 +17,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var instanceLock: Int32 = -1
     private var terminationPending = false
     private var ready = false
+    private var pendingEpisode: (profile: String, id: String)?
     private let api = CatalogueAPI(origin: URL(string: "http://127.0.0.1:8765")!, token: UUID().uuidString + UUID().uuidString)
     private lazy var model = CatalogueModel(api: api)
 
@@ -29,6 +31,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         atmosphere.advanceCalendar(forceIcon: true)
+        EpisodeAlertCenter.systemCenter?.delegate = self
         makeWindow()
         do {
             let process = try launchServer()
@@ -127,6 +130,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if health?.ok == true, process.isRunning, !terminationPending {
                 ready = true
                 await model.reload()
+                await openPendingEpisode()
                 model.refreshFeed()
                 historyChecks = Task {
                     while !Task.isCancelled {
@@ -177,6 +181,35 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func windowDidBecomeKey(_ notification: Notification) {
         if model.playerVideo == nil { atmosphere.playEntrance() }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        await MainActor.run { model.playerVideo == nil ? [.banner, .list] : [.list] }
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                            didReceive response: UNNotificationResponse) async {
+        let fields = response.notification.request.content.userInfo
+        guard let profile = fields["profile"] as? String, let id = fields["episode"] as? String else { return }
+        await showEpisode(profile: profile, id: id)
+    }
+
+    private func showEpisode(profile: String, id: String) async {
+        pendingEpisode = (profile, id)
+        await openPendingEpisode()
+    }
+
+    private func openPendingEpisode() async {
+        guard ready, let pendingEpisode, let profile = model.profiles?.active else { return }
+        self.pendingEpisode = nil
+        guard pendingEpisode.profile == profile else { return }
+        await model.episodeAlerts.reload(api)
+        guard model.profiles?.active == profile,
+              let alert = model.episodeAlerts.items.first(where: { $0.id == pendingEpisode.id }) else { return }
+        if model.playerVideo != nil { await model.closePlayer() }
+        model.openEpisodeAlert(alert)
+        window?.makeKeyAndOrderFront(nil)
     }
 
     func windowWillEnterFullScreen(_ notification: Notification) { model.fullScreenTransitioning = true }

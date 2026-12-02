@@ -144,6 +144,15 @@ def initialize():
             checked_at real not null default 0, check_failed integer not null default 0,
             unique(profile, channel, title_key)
         )""")
+        c.execute("""create table if not exists episode_alerts(
+            profile text not null, video_id text not null, series_title text not null,
+            season integer, episode integer, detected_at real not null,
+            read_at real, delivered_at real, primary key(profile,video_id)
+        )""")
+        c.execute("""create table if not exists episode_alert_baselines(
+            profile text not null, series_id text not null, season integer not null,
+            episode integer not null, published_at text not null default '', primary key(profile,series_id)
+        )""")
 
 
 def active_profile():

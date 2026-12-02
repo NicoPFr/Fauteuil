@@ -35,6 +35,7 @@ struct Video: Decodable, Identifiable {
     var youtubeWatchedAt: Double?
     let historyAt: Double?
     let historySource: String?
+    let viewCount: Int64?
     var lastWatchedAt: Double { max(finishedAt ?? 0, youtubeWatchedAt ?? 0) }
     var collection: String?
     var seriesId: String?

@@ -29,7 +29,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$RESOURCES/downloader
 NATIVE_LIBRARY="$APP/Contents/Frameworks/FauteuilMediaScan.dylib"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 NATIVE_FLAGS=(-isysroot "$SDK" -mmacosx-version-min=13.0 -O2 -Wall -Wextra -fvisibility=hidden -dynamiclib)
-SWIFT_SOURCES=("$ROOT"/app/macos/{Cinema,CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalScene}.swift)
+SWIFT_SOURCES=("$ROOT"/app/macos/{Cinema,CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalScene,EpisodeAlerts,RankedShelf}.swift)
 for target in "${targets[@]}"; do
   swiftc -parse-as-library -O -sdk "$SDK" -target "$target-apple-macos13.0" -framework AppKit -framework SwiftUI -framework AVKit "${SWIFT_SOURCES[@]}" -o "$WORK/Cinema-$target"
   clang -arch "$target" "${NATIVE_FLAGS[@]}" "$ROOT/app/native/media_scan.c" -o "$WORK/MediaScan-$target.dylib"

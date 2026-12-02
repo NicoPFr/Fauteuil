@@ -88,7 +88,8 @@ class SubscriptionsTest(GatewayTestCase):
                     ]
                 },
                 "videos": {
-                    "items": [{"id": ident, "contentDetails": {"duration": "PT10M"}}]
+                    "items": [{"id": ident, "contentDetails": {"duration": "PT10M"},
+                               "statistics": {"viewCount": "1872"}}]
                 },
             }
             return responses[resource]
@@ -102,6 +103,7 @@ class SubscriptionsTest(GatewayTestCase):
             feed = self.request("/api/google/suggestions")
         self.assertEqual(feed["channels"], [{"id": "chan", "title": "Chaîne suivie"}])
         self.assertEqual([video["id"] for video in feed["items"]], [ident])
+        self.assertEqual(feed["items"][0]["view_count"], 1872)
 
         with patch.object(google, "gapi", side_effect=OSError("offline")):
             saved = self.request("/api/google/suggestions?cached=1")

@@ -172,7 +172,7 @@ def subscription_suggestions(token, force=False):
             try:
                 response = google.gapi(
                     "videos",
-                    {"part": "snippet,contentDetails", "id": ",".join(batch)},
+                    {"part": "snippet,contentDetails,statistics", "id": ",".join(batch)},
                     token,
                 )
             except (OSError, ValueError):
@@ -188,9 +188,13 @@ def subscription_suggestions(token, force=False):
                 metadata = youtube_metadata(
                     category_id=snippet.get("categoryId"), tags=snippet.get("tags")
                 )
+                try:
+                    views = int(video.get("statistics", {}).get("viewCount", ""))
+                except (ValueError, TypeError):
+                    views = None
                 suggestions.append(
                     classify_video(
-                        dict(unique[video_id], duration=duration, **metadata)
+                        dict(unique[video_id], duration=duration, view_count=views, **metadata)
                     )
                 )
             if len(suggestions) >= 48:

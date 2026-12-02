@@ -31,6 +31,7 @@ class GatewayHandler(
         "/api/playlists": YoutubeRoutes.playlists,
         "/api/playlist": YoutubeRoutes.playlist,
         "/api/series/following": YoutubeRoutes.series_updates,
+        "/api/series/alerts": YoutubeRoutes.series_alerts,
         "/api/storage": LibraryRoutes.storage,
         "/api/library": LibraryRoutes.library,
         "/api/viewing-history": LibraryRoutes.viewing_history,
@@ -75,6 +76,7 @@ class GatewayHandler(
         "/api/series/check": YoutubeRoutes.check_series,
         "/api/series/follow": YoutubeRoutes.follow_youtube_series,
         "/api/series/unfollow": YoutubeRoutes.unfollow_youtube_series,
+        "/api/series/alerts": YoutubeRoutes.set_series_alerts,
     }
 
     def parse_request(self):
