@@ -34,7 +34,7 @@ struct YouTubeHistoryView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
-            sectionHeading("Historique YouTube")
+            ProgrammeHeader(title: "Historique YouTube")
             Text("Fauteuil utilise l’activité YouTube fournie par Google pour reconnaître les vidéos déjà vues. Seuls leurs identifiants et dates de visionnage sont conservés, chiffrés sur ce Mac, dans le profil actif.")
                 .fixedSize(horizontal: false, vertical: true)
             connection
@@ -51,6 +51,7 @@ struct YouTubeHistoryView: View {
             }
         }
         .padding(24).frame(width: 485)
+        .background(CinemaPalette.background)
         .task { await model.refreshYouTubeHistory() }
         .confirmationDialog("Supprimer l’historique synchronisé sur ce Mac ?", isPresented: $removing, titleVisibility: .visible) {
             Button("Supprimer et arrêter la synchronisation", role: .destructive) {

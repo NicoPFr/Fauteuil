@@ -9,6 +9,7 @@ from http.client import HTTPConnection
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import ANY, patch
 
+from fauteuil.catalogue import history
 from fauteuil.catalogue.metadata import add
 from fauteuil.http.routes import google as routes
 from fauteuil.storage.database import db
@@ -151,6 +152,54 @@ class PortabilityHistoryTests(GatewayTestCase):
                 wait_until(lambda: portability.status("default")["sync_state"] == "ready")
             self.assertEqual(api.call_count, 2)
         self.assertEqual(self.request("/api/library")[0]["youtube_watched_at"], timestamp(END))
+
+    def test_journal_pages_archive_items_outside_the_library_and_merges_local_plays(self):
+        unknown, missing, short = "unknown0001", "missing0001", "shorts00001"
+        add([{"id": ID, "title": "Sous les eaux", "duration": 900}])
+        db("insert into completed_playback values('default',?,180)", (ID,), write=True)
+        watches = {unknown: 200, short: 150, missing: 130, ID: 100}
+        encrypted = seal_snapshot(watches, portability._key("default", create=True))
+        db("insert into youtube_portability_history values('default',?,220,4)", (encrypted,), write=True)
+        client = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+        self.addCleanup(client.close)
+        self.enterContext(patch.dict("os.environ", {"CINEMA_IMPORT_TOKEN": "fixture-native"}))
+        self.enterContext(patch.object(history, "PAGE_SIZE", 2))
+        self.enterContext(patch.object(google, "google_access_token", return_value="fixture"))
+
+        def metadata(_method, params, _token):
+            titles = {unknown: ("Vidéo hors catalogue", "PT10M"), short: ("Un short", "PT59S")}
+            return {"items": [
+                {"id": ident, "snippet": {"title": titles[ident][0]},
+                 "contentDetails": {"duration": titles[ident][1]}}
+                for ident in params["id"].split(",") if ident in titles
+            ]}
+
+        self.enterContext(patch.object(google, "gapi", side_effect=metadata))
+
+        def page(**query):
+            client.request("GET", "/api/viewing-history?" + urlencode(query),
+                           headers={"X-Cinema-Import": "fixture-native"})
+            return json.loads(client.getresponse().read())
+
+        client.request("GET", "/api/viewing-history")
+        denied = client.getresponse()
+        self.assertEqual(denied.status, 403)
+        denied.read()
+        first = page()
+        self.assertEqual([item["id"] for item in first["items"]], [unknown, ID])
+        self.assertEqual(first["items"][0]["title"], "Vidéo hors catalogue")
+        self.assertEqual(first["items"][1]["history_source"], "local")
+        self.assertEqual(first["items"][1]["youtube_watched_at"], 100)
+        second = page(before=first["next_cursor"])
+        self.assertEqual([item["id"] for item in second["items"]], [missing])
+        self.assertEqual(second["items"][0]["history_at"], 130)
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual([item["id"] for item in page(source="youtube", shorts="1")["items"]], [unknown, short])
+        self.assertEqual([item["id"] for item in page(source="local")["items"]], [ID])
+        self.assertEqual(len(db("select id from videos")), 1)
+
+        self.request("/api/profiles", {"name": "Autre"})
+        self.assertFalse(page(source="youtube")["items"])
 
 
 class ActivityArchiveTests(unittest.TestCase):

@@ -27,10 +27,12 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     var body: some View {
         if !items.isEmpty {
             ScrollViewReader { scroll in
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
                         sectionHeading(title)
-                        Spacer()
+                        Rectangle().fill(CinemaPalette.frame)
+                            .frame(height: 1).frame(maxWidth: .infinity)
+                            .accessibilityHidden(true)
                         if let browse {
                             Button("Tout afficher", action: browse)
                                 .buttonStyle(.plain)
@@ -161,13 +163,13 @@ struct CoverButton: View {
                         .overlay(alignment: .bottom) {
                             if let progress, progress.duration > 0, progress.current > 5 { PlaybackMeter(progress: progress) }
                         }
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .clipShape(RoundedRectangle(cornerRadius: 5))
                         .overlay {
-                            RoundedRectangle(cornerRadius: 8)
-                                .strokeBorder(hovering ? CinemaPalette.copper : CinemaPalette.line, lineWidth: hovering ? 2 : 1)
+                            RoundedRectangle(cornerRadius: 5)
+                                .strokeBorder(hovering ? CinemaPalette.copper : CinemaPalette.frame, lineWidth: hovering ? 2 : 1)
                         }
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(title).font(.system(size: 13, weight: .semibold)).foregroundStyle(CinemaPalette.light).lineLimit(1)
+                        Text(title).font(.system(size: 14, weight: .semibold)).foregroundStyle(CinemaPalette.light).lineLimit(2)
                         if !subtitle.isEmpty { Text(subtitle).font(.system(size: 11)).foregroundStyle(CinemaPalette.quiet).lineLimit(1) }
                     }
                     .padding(.horizontal, 1)

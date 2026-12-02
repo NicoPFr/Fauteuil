@@ -21,7 +21,9 @@ def playable(item):
     progress = item.get("progress") or {}
     current = progress.get("current") or 0
     remaining = (progress.get("duration") or 0) - current
-    result = dict(item, start=current if not item.get("finished_at") and remaining > 30 else 0)
+    last_watched = max(item.get("finished_at") or 0, item.get("youtube_watched_at") or 0)
+    recent_progress = not last_watched or (progress.get("updated") or 0) > last_watched
+    result = dict(item, start=current if recent_progress and remaining > 30 else 0)
     if item.get("local") and item.get("path"):
         result.update(playback_source(item["path"]))
         result["subtitle_url"] = "/api/subtitle?" + urlencode({"path": item["path"]})
@@ -52,7 +54,7 @@ def recommendations(items, current, *, excluded=None, limit=4, themed_only=False
     generic_topics = {"Divertissement", "Vlogs", "Tutoriels et style"}
     tags = {normalized(tag) for tag in current.get("tags", [])}
     tags -= {"youtube", "video", "shorts", "vlog"}
-    completed = {identity(item) for item in items if item.get("finished_at")}
+    completed = {identity(item) for item in items if item.get("finished_at") or item.get("youtube_watched_at")}
 
     ranked = []
     for item in items:

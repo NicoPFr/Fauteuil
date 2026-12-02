@@ -117,7 +117,7 @@ struct PlayerControls: View {
                 Text(timeLabel(playback.duration)).frame(minWidth: 35, alignment: .trailing)
             }
             .font(.system(size: 11, weight: .medium, design: .monospaced))
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 iconButton("Revenir à la fiche", "chevron.left", action: back)
                 iconButton("Reculer de 10 secondes", "gobackward.10") { skip(-10) }
                     .disabled(playback.seekLimit <= 0 || playback.finished)
@@ -127,7 +127,8 @@ struct PlayerControls: View {
                     .disabled(playback.finished || playback.error != nil)
                 iconButton("Avancer de 10 secondes", "goforward.10") { skip(10) }
                     .disabled(playback.seekLimit <= 0 || playback.finished)
-                Text(title).lineLimit(1).font(.system(size: 13, weight: .medium))
+                Text(title).lineLimit(1).font(CinemaPalette.display(16))
+                    .foregroundStyle(CinemaPalette.light)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 4)
                     .layoutPriority(-1)
@@ -145,8 +146,8 @@ struct PlayerControls: View {
             }
         }
         .padding(.horizontal, 13).padding(.vertical, 8)
-        .background(fullScreen ? Color.black.opacity(0.92) : CinemaPalette.panel)
-        .overlay(alignment: .top) { Rectangle().fill(CinemaPalette.line).frame(height: 1) }
+        .background(fullScreen ? Color.black.opacity(0.92) : CinemaPalette.stage)
+        .overlay(alignment: .top) { Rectangle().fill(CinemaPalette.frame).frame(height: 1) }
         .onDisappear { scrub = nil }
     }
 

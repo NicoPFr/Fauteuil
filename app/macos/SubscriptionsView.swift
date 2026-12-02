@@ -134,7 +134,8 @@ struct SubscriptionsView: View {
                     GoogleAccountSummary(model: model, configure: configure, prominent: true)
                 }
             } else {
-                header
+                ProgrammeHeader(title: "Abonnements")
+                account
             }
             historyAuthorization
             if let notice = model.subscriptionNotice, !notice.isEmpty,
@@ -154,17 +155,6 @@ struct SubscriptionsView: View {
         .onChange(of: catalogue.channels.map(\.id)) { ids in
             if !channel.isEmpty && !ids.contains(channel) { channel = "" }
         }
-    }
-
-    private var header: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack { heading; Spacer(minLength: 18); account }
-            VStack(alignment: .leading, spacing: 10) { heading; account }
-        }
-    }
-
-    private var heading: some View {
-        Text("Abonnements").font(CinemaPalette.display(43)).accessibilityAddTraits(.isHeader)
     }
 
     private var account: some View {

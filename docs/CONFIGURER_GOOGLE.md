@@ -28,6 +28,8 @@ Dans **Abonnements**, clique sur **Activer l’historique YouTube**. Google dema
 
 Fauteuil récupère l’historique en arrière-plan et marque les vidéos concernées dans **Vues**. À chaque ouverture, il reprend les opérations en attente et réessaie après les erreurs temporaires. Google autorise un export par jour pendant la durée choisie. Les identifiants et dates sont conservés chiffrés sur ce Mac, avec une clé dans le Trousseau. Dans **Historique YouTube**, **Supprimer l’historique synchronisé** efface cette copie et arrête les mises à jour du profil. Tu peux aussi gérer l’autorisation depuis ton [compte Google](https://myaccount.google.com/connections).
 
+La page **Historique** rassemble les lectures de Fauteuil et les vidéos vues sur YouTube, y compris celles absentes de la bibliothèque. Google fournit la date du visionnage. La position de reprise correspond aux lectures effectuées dans Fauteuil.
+
 Le client OAuth de bureau doit appartenir à un projet où **Data Portability API** est activée. Google exige une validation pour diffuser une application utilisant cette autorisation restreinte. En mode Test, les jetons Google expirent au bout de sept jours. [Configuration Data Portability](https://developers.google.com/data-portability/user-guide/configure-oauth) · [Exigences de validation Google](https://developers.google.com/data-portability/user-guide/overview)
 
 ## Préparer une distribution

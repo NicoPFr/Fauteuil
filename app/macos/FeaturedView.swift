@@ -30,9 +30,9 @@ struct FeaturedView: View {
                     chooser(active: video.id).padding(.horizontal, 22).padding(.vertical, 10)
                 }
             }
-            .background(CinemaPalette.panel)
-            .clipShape(RoundedRectangle(cornerRadius: 13))
-            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(CinemaPalette.line).allowsHitTesting(false) }
+            .background(CinemaPalette.stage)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.frame).allowsHitTesting(false) }
             .task(id: video.id) { await model.api.warmPlayback(for: video) }
         }
     }
@@ -47,7 +47,7 @@ struct FeaturedView: View {
         VStack(alignment: .leading, spacing: 13) {
             HStack(spacing: 9) {
                 Rectangle().frame(width: 24, height: 1)
-                Text(video.started ? "Reprendre la lecture" : "À l’affiche")
+                Text(video.viewingState == .inProgress ? "Reprendre la lecture" : "À l’affiche")
                     .textCase(.uppercase)
                     .font(.system(size: 11, weight: .semibold)).tracking(2.0)
             }
@@ -57,14 +57,14 @@ struct FeaturedView: View {
                 .tracking(-1.5).lineLimit(3).minimumScaleFactor(0.70)
                 .accessibilityAddTraits(.isHeader)
             MetadataLine(video: video)
-            if let subtitle = video.remainingLabel, let progress = video.progress {
+            if video.viewingState == .inProgress, let subtitle = video.remainingLabel, let progress = video.progress {
                 HStack(spacing: 10) {
                     PlaybackMeter(progress: progress).frame(width: 80)
                     Text(subtitle).font(.caption).foregroundStyle(CinemaPalette.quiet)
                 }
             }
             HStack(spacing: 9) {
-                primaryButton(video.started ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
+                primaryButton(video.viewingState == .inProgress ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
                     .disabled(model.preparing)
                 Button("Voir la fiche") { model.open(video) }
                     .buttonStyle(CinemaButtonStyle(prominent: false))

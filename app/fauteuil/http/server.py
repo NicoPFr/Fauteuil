@@ -33,6 +33,7 @@ class GatewayHandler(
         "/api/series/following": YoutubeRoutes.series_updates,
         "/api/storage": LibraryRoutes.storage,
         "/api/library": LibraryRoutes.library,
+        "/api/viewing-history": LibraryRoutes.viewing_history,
         "/api/profiles": LibraryRoutes.profiles,
         "/api/watchlist": LibraryRoutes.watchlist,
         "/api/google/trending": GoogleRoutes.google_trending,

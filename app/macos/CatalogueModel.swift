@@ -505,7 +505,8 @@ final class CatalogueModel: ObservableObject {
 
     func play(_ video: Video, from explicit: Double? = nil, playlist: String? = nil, fromEnd: Bool = false) {
         guard !preparing else { return }
-        let start = max(0, explicit ?? video.progress?.current ?? 0)
+        let resumeAt = video.viewingState == .inProgress ? (video.progress?.current ?? 0) : 0
+        let start = max(0, explicit ?? resumeAt)
         let playlistID = fromEnd ? playlist : (playlist ?? collection?.playlistID)
         detailTask?.cancel()
         loadingDetails = false

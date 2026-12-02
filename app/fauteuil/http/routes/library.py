@@ -2,7 +2,9 @@
 
 import secrets
 import time
+from urllib.parse import parse_qs
 
+from fauteuil.catalogue.history import history_page
 from fauteuil.catalogue.views import library_items, watchlist_items
 from fauteuil.media.library import (
     display_title,
@@ -32,6 +34,15 @@ class LibraryRoutes:
 
     def library(self, url):
         return self.send_json(library_items(active_profile()))
+
+    def viewing_history(self, url):
+        if not self.native_request():
+            return self.send_error(403)
+        query = parse_qs(url.query)
+        return self.send_json(history_page(
+            active_profile(), query.get("before", [""])[0], query.get("source", ["all"])[0],
+            include_short=query.get("shorts") == ["1"],
+        ))
 
     def profiles(self, url):
         return self.send_json(

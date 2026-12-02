@@ -122,14 +122,19 @@ def _snapshot(profile, synced_at):
     return open_snapshot(rows[0]["encrypted"], _key(profile)) if rows else {}
 
 
-def catalogued_portability_watches(profile, ids):
+def portability_watches(profile):
+    """Return the decrypted snapshot shared by the read-only catalogue queries."""
     rows = db("select synced_at from youtube_portability_history where profile=?", (profile,))
     if not rows:
         return {}
     try:
-        watches = _snapshot(profile, rows[0]["synced_at"])
+        return _snapshot(profile, rows[0]["synced_at"])
     except (OSError, ValueError):
         return {}
+
+
+def catalogued_portability_watches(profile, ids):
+    watches = portability_watches(profile)
     return {ident: watches[ident] for ident in ids if ident in watches}
 
 

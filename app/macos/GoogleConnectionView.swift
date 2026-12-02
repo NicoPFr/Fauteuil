@@ -72,7 +72,7 @@ struct GoogleConnectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 19) {
-            Text("Connecter ton compte").font(CinemaPalette.display(34)).accessibilityAddTraits(.isHeader)
+            ProgrammeHeader(title: "Connecter ton compte")
             Text("Fauteuil utilise ton compte Google pour retrouver tes abonnements YouTube.")
                 .foregroundStyle(CinemaPalette.quiet)
                 .fixedSize(horizontal: false, vertical: true)
@@ -99,6 +99,7 @@ struct GoogleConnectionView: View {
             }
         }
         .padding(26).frame(width: 430)
+        .background(CinemaPalette.background)
         .task { await model.refreshGoogle() }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.json]) { result in
             Task { await importClient(result) }

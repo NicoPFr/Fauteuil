@@ -16,6 +16,7 @@ struct CatalogueView: View {
     @State private var subscriptionChannel = ""
     @State private var subscriptionScope: SubscriptionScope = .overview
     @State private var removal: Video?
+    @StateObject private var viewingJournal = ViewingJournal()
     @State private var returnAnchors: [String: String] = [:]
 
     private var browseKey: String {
@@ -89,8 +90,8 @@ struct CatalogueView: View {
             }
         }
         .background {
-            RadialGradient(colors: [Color(red: 0.15, green: 0.078, blue: 0.088), CinemaPalette.background],
-                           center: .topLeading, startRadius: 0, endRadius: 950)
+            RadialGradient(colors: [Color(red: 0.18, green: 0.081, blue: 0.102), CinemaPalette.background],
+                           center: .topLeading, startRadius: 0, endRadius: 920)
         }
         .foregroundStyle(CinemaPalette.light)
         .preferredColorScheme(.dark)
@@ -161,8 +162,10 @@ struct CatalogueView: View {
             }.buttonStyle(.plain).foregroundStyle(CinemaPalette.quiet)
         }
         .padding(.horizontal, 11).padding(.bottom, 10)
-        .background(CinemaPalette.panel)
-        .overlay(alignment: .trailing) { Rectangle().fill(CinemaPalette.line).frame(width: 1) }
+        .background {
+            LinearGradient(colors: [CinemaPalette.stage, CinemaPalette.background], startPoint: .top, endPoint: .bottom)
+        }
+        .overlay(alignment: .trailing) { Rectangle().fill(CinemaPalette.frame).frame(width: 1) }
     }
 
     private func toolbar(wide: Bool) -> some View {
@@ -220,7 +223,15 @@ struct CatalogueView: View {
             .padding(.horizontal, vertical ? 9 : 7)
             .frame(height: vertical ? 37 : 29)
             .frame(maxWidth: vertical ? .infinity : nil, alignment: .leading)
-            .background(selected ? CinemaPalette.selection : .clear, in: RoundedRectangle(cornerRadius: 7))
+            .background(selected ? CinemaPalette.selection : .clear, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(alignment: vertical ? .leading : .bottom) {
+                if selected {
+                    Capsule().fill(CinemaPalette.brass)
+                        .frame(width: vertical ? 2 : 18, height: vertical ? 17 : 2)
+                        .padding(vertical ? .leading : .bottom, 2)
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -293,7 +304,7 @@ struct CatalogueView: View {
             collectionView(collection, width: width)
         } else if let term = model.searchTerm {
             backButton
-            Text("Résultats pour « \(term) »").font(CinemaPalette.display(38))
+            ProgrammeHeader(title: "Résultats pour « \(term) »")
             if model.searching { ProgressView().accessibilityLabel("Recherche en cours") }
             if let notice = model.searchNotice { empty(notice) }
             let matches = model.localSearchMatches(term)
@@ -371,7 +382,7 @@ struct CatalogueView: View {
     }
 
     @ViewBuilder private var destinationView: some View {
-        Text(model.destination.rawValue).font(CinemaPalette.display(39)).accessibilityAddTraits(.isHeader)
+        if model.destination != .history { ProgrammeHeader(title: model.destination.rawValue) }
         switch model.destination {
         case .playlists:
             playlistsDestination
@@ -380,7 +391,15 @@ struct CatalogueView: View {
             rail("Téléchargements temporaires", videos: model.recent.filter { $0.downloaded == true && $0.kept != true })
             grid(model.recent.filter { $0.local == true })
         case .history:
-            grid(historyVideos)
+            if let profile = model.profiles?.active {
+                HistoryJournal(store: viewingJournal, api: model.api, profile: profile,
+                               sync: model.youtubeHistory?.syncedAt,
+                               lastPlayback: model.library.map { max($0.finishedAt ?? 0, $0.progress?.updated ?? 0) }.max(),
+                               open: { video in
+                                   returnAnchors[browseKey] = "history:" + video.id
+                                   model.open(video)
+                               })
+            }
         case .saved:
             grid(model.library.filter { $0.watchlisted == true })
         case .library:
@@ -441,16 +460,6 @@ struct CatalogueView: View {
         grid(videos.filter { genre.isEmpty || $0.genre == genre })
     }
 
-    private var historyVideos: [Video] {
-        model.unique(model.library.lazy.map { model.indexedViewingState(for: $0) }
-            .filter { $0.viewingState != nil }.sorted { first, second in
-                let firstUpdate = max(first.lastWatchedAt, first.progress?.updated ?? 0)
-                let secondUpdate = max(second.lastWatchedAt, second.progress?.updated ?? 0)
-                if firstUpdate == secondUpdate && first.offline != second.offline { return first.offline }
-                return firstUpdate > secondUpdate
-            })
-    }
-
     private func seriesCard(_ group: CatalogueGroup, anchor: String) -> some View {
         CoverButton(api: model.api, title: group.title, subtitle: group.subtitle, path: group.cover) {
             returnAnchors[browseKey] = anchor
@@ -464,7 +473,7 @@ struct CatalogueView: View {
             if collection.playlistID != nil || collection.catalogueID?.hasPrefix("channel:") == true {
                 VStack(alignment: .leading, spacing: 17) {
                     backButton
-                    Text(collection.title).font(CinemaPalette.display(42)).accessibilityAddTraits(.isHeader)
+                    ProgrammeHeader(title: collection.title)
                     if let description = collection.description, !description.isEmpty {
                         Text(description).foregroundStyle(CinemaPalette.quiet)
                     }
@@ -492,35 +501,37 @@ struct CatalogueView: View {
     }
 
     private func detail(_ video: Video, width: CGFloat) -> some View {
-        let wide = width >= 850
+        let wide = width >= 820
         let series = model.seriesGroup(for: video)
         return VStack(alignment: .leading, spacing: 24) {
-            ZStack(alignment: .bottomLeading) {
-                ArtworkBackdrop(api: model.api, artwork: video.thumbnail, wide: wide)
-                detailActions(video).padding(wide ? 34 : 20)
-                VStack { HStack { backButton; Spacer() }; Spacer(minLength: 0) }
-                    .padding(wide ? 24 : 16)
+            backButton
+            FilmFeature(api: model.api, artwork: video.thumbnail, width: width, pictureHeight: 315) {
+                detailActions(model.indexedViewingState(for: video))
             }
-            .frame(height: wide ? 430 : 380)
-            .clipShape(RoundedRectangle(cornerRadius: 15))
-            .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(CinemaPalette.line).allowsHitTesting(false) }
-            VStack(alignment: .leading, spacing: 11) {
-                sectionHeading("Synopsis")
-                if let synopsis = video.description, !synopsis.isEmpty {
-                    Text(synopsis).font(.system(size: 15)).lineSpacing(5).foregroundStyle(CinemaPalette.quiet)
-                        .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-                } else if model.loadingDetails { ProgressView().accessibilityLabel("Chargement de la fiche") }
-                else { empty("Aucun synopsis disponible.") }
-
-                if let tags = video.tags, !tags.isEmpty {
-                    Text(tags.prefix(8).joined(separator: "  ·  "))
-                        .font(.system(size: 12, weight: .medium)).foregroundStyle(CinemaPalette.copper)
-                }
+            if wide {
+                HStack(alignment: .top, spacing: 26) {
+                    sectionHeading("Synopsis").frame(width: 130, alignment: .leading)
+                    synopsis(video)
+                }.padding(.horizontal, 7)
+            } else {
+                VStack(alignment: .leading, spacing: 12) { sectionHeading("Synopsis"); synopsis(video) }
             }
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, wide ? 6 : 0)
             recommendations(video, series: series)
         }
+    }
+
+    private func synopsis(_ video: Video) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let synopsis = video.description, !synopsis.isEmpty {
+                Text(synopsis).font(.system(size: 15)).lineSpacing(5).foregroundStyle(CinemaPalette.quiet)
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            } else if model.loadingDetails { ProgressView().accessibilityLabel("Chargement de la fiche") }
+            else { empty("Aucun synopsis disponible.") }
+            if let tags = video.tags, !tags.isEmpty {
+                Text(tags.prefix(8).joined(separator: "  ·  "))
+                    .font(.system(size: 12, weight: .medium)).foregroundStyle(CinemaPalette.brass)
+            }
+        }.frame(maxWidth: 680, alignment: .leading)
     }
 
     @ViewBuilder private func recommendations(_ video: Video, series: CatalogueGroup?) -> some View {
@@ -537,8 +548,8 @@ struct CatalogueView: View {
 
     private func detailActions(_ video: Video) -> some View {
         VStack(alignment: .leading, spacing: 11) {
-            Text(video.title).font(CinemaPalette.display(58)).tracking(-1.7)
-                .lineLimit(3).minimumScaleFactor(0.56).accessibilityAddTraits(.isHeader)
+            Text(video.title).font(CinemaPalette.display(46)).tracking(-1.25)
+                .lineLimit(3).minimumScaleFactor(0.70).accessibilityAddTraits(.isHeader)
             if let series = model.seriesGroup(for: video) {
                 Button {
                     model.openSeries(series, from: video)
@@ -576,8 +587,8 @@ struct CatalogueView: View {
     }
 
     @ViewBuilder private func playbackActions(_ video: Video) -> some View {
-        primaryButton(video.started ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
-        if video.started {
+        primaryButton(video.viewingState == .inProgress ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
+        if video.viewingState == .inProgress {
             Button { model.play(video, from: 0) } label: { Label("Recommencer", systemImage: "arrow.counterclockwise") }
                 .buttonStyle(CinemaButtonStyle(prominent: false))
         }

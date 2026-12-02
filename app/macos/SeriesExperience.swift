@@ -21,12 +21,12 @@ extension Video {
     }
 
     static func suggestedEpisode(in videos: [Video]) -> Video? {
-        if let current = videos.filter({ $0.started && $0.finishedAt == nil })
+        if let current = videos.filter({ $0.viewingState == .inProgress })
             .max(by: { ($0.progress?.updated ?? 0) < ($1.progress?.updated ?? 0) }) {
             return current
         }
         let ordered = videos.sorted(by: episodeOrder)
-        return ordered.first { $0.finishedAt == nil } ?? ordered.first
+        return ordered.first { $0.viewingState != .watched } ?? ordered.first
     }
 }
 
@@ -48,6 +48,9 @@ struct SeriesExperience: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 25) {
+            Button("Retour", systemImage: "chevron.left", action: back)
+                .buttonStyle(CinemaButtonStyle(prominent: false))
+                .keyboardShortcut(.escape, modifiers: [])
             hero
             if let first = seasons.keys.min() {
                 let selected = selectedSeason.flatMap { seasons[$0] == nil ? nil : $0 } ?? first
@@ -77,15 +80,10 @@ struct SeriesExperience: View {
     }
 
     private var hero: some View {
-        ZStack(alignment: .bottomLeading) {
-            ArtworkBackdrop(api: api, artwork: suggested?.thumbnail ?? episodes.first?.thumbnail, wide: wide)
-            VStack(alignment: .leading, spacing: 9) {
-                Button("Retour", systemImage: "chevron.left", action: back)
-                    .buttonStyle(CinemaButtonStyle(prominent: false))
-                    .keyboardShortcut(.escape, modifiers: [])
-                Spacer(minLength: 10)
-                Text(collection.title).font(CinemaPalette.display(wide ? 66 : 43))
-                    .tracking(wide ? -2 : -1).lineLimit(2).minimumScaleFactor(0.58)
+        FilmFeature(api: api, artwork: suggested?.thumbnail ?? episodes.first?.thumbnail, width: width, pictureHeight: 297) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(collection.title).font(CinemaPalette.display(wide ? 50 : 42))
+                    .tracking(-1.3).lineLimit(2).minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
                 if let channel = suggested?.channel, !channel.isEmpty {
                     Text(channel).font(.callout).foregroundStyle(CinemaPalette.quiet)
@@ -96,19 +94,14 @@ struct SeriesExperience: View {
                     } else {
                         Text(suggested.title).font(.callout.weight(.medium)).lineLimit(1)
                     }
-                    if let remaining = suggested.remainingLabel {
+                    if suggested.viewingState == .inProgress, let remaining = suggested.remainingLabel {
                         Text(remaining).font(.caption).foregroundStyle(CinemaPalette.quiet)
                     }
-                    primaryButton(suggested.started ? "Reprendre" : "Lire l’épisode", icon: "play.fill") { play(suggested) }
+                    primaryButton(suggested.viewingState == .inProgress ? "Reprendre" : "Lire l’épisode", icon: "play.fill") { play(suggested) }
                         .disabled(preparing)
                 }
             }
-            .frame(maxWidth: wide ? width * 0.63 : .infinity, alignment: .leading)
-            .padding(wide ? 28 : 16)
         }
-        .frame(height: wide ? 335 : 295)
-        .clipShape(RoundedRectangle(cornerRadius: 18))
-        .overlay { RoundedRectangle(cornerRadius: 18).strokeBorder(CinemaPalette.line).allowsHitTesting(false) }
     }
 }
 
@@ -137,7 +130,7 @@ private struct EpisodeRow: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(video.started ? "Reprendre \(video.title)" : "Lire \(video.title)")
+            .accessibilityLabel(video.viewingState == .inProgress ? "Reprendre \(video.title)" : "Lire \(video.title)")
             Button(action: open) {
                 HStack(spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {

@@ -9,10 +9,11 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 13) {
+            ProgrammeHeader(title: "Réglages")
             HStack {
-                Text("Réglages").font(CinemaPalette.display(32))
                 Spacer()
                 Button("Terminé") { dismiss() }.keyboardShortcut(.defaultAction)
+                    .buttonStyle(CinemaButtonStyle(prominent: true))
             }
             Form {
                 Section("Profils") {
@@ -100,6 +101,7 @@ struct SettingsView: View {
         }
         .padding(20)
         .frame(minWidth: 475, idealWidth: 550, minHeight: 420, idealHeight: 620)
+        .background(CinemaPalette.background)
         .task {
             async let usage: Void = model.loadStorage()
             await model.refreshGoogle()
@@ -260,6 +262,7 @@ struct PlayerScreen: View {
             VStack(spacing: 14) {
                 Text(error).multilineTextAlignment(.center)
                 Button("Revenir à la fiche") { Task { await model.closePlayer() } }
+                    .buttonStyle(CinemaButtonStyle(prominent: false))
             }
             .padding(24)
             .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 12))
@@ -289,20 +292,31 @@ struct PlayerScreen: View {
         }
         .frame(maxWidth: 370, alignment: .leading)
         .padding(18)
-        .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 15))
-        .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(CinemaPalette.line) }
+        .background {
+            if playback.next == nil && playback.recommendations.isEmpty {
+                TheatreBackdrop()
+            } else {
+                CinemaPalette.stage
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.frame).allowsHitTesting(false) }
     }
 
     private var endContent: some View {
         VStack(alignment: .leading, spacing: 13) {
             if let next = playback.next {
-                Cover(api: model.api, path: next.thumbnail)
-                    .frame(height: 108)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                Text("Épisode suivant")
-                    .font(.system(size: 10, weight: .bold)).tracking(2)
-                    .textCase(.uppercase).foregroundStyle(CinemaPalette.copper)
-                Text(next.title).font(CinemaPalette.display(29)).lineLimit(2)
+                HStack(spacing: 9) {
+                    Rectangle().fill(CinemaPalette.brass).frame(width: 22, height: 1).accessibilityHidden(true)
+                    Text("Épisode suivant")
+                        .font(.system(size: 10, weight: .semibold)).tracking(2)
+                        .textCase(.uppercase).foregroundStyle(CinemaPalette.copper)
+                }
+                HStack(alignment: .top, spacing: 12) {
+                    Cover(api: model.api, path: next.thumbnail)
+                        .frame(width: 108, height: 61).clipShape(RoundedRectangle(cornerRadius: 5))
+                    Text(next.title).font(CinemaPalette.display(26)).lineLimit(3).layoutPriority(1)
+                }
                 if let episode = next.episodeLabel {
                     Text(episode).font(.caption.weight(.medium)).foregroundStyle(CinemaPalette.quiet)
                 }
@@ -319,7 +333,7 @@ struct PlayerScreen: View {
                 Text("Fin de la lecture").font(CinemaPalette.display(33))
             }
             if !playback.recommendations.isEmpty {
-                Text("À regarder ensuite").font(.headline)
+                sectionHeading("À regarder ensuite")
                 ForEach(playback.recommendations) { suggestion in
                     Button { playback.onNext?(suggestion) } label: {
                         HStack(spacing: 9) {

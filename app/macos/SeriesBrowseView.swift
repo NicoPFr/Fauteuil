@@ -20,7 +20,7 @@ struct SeriesBrowseCatalogue {
         var id: String { group.id }
         var channel: String? { group.videos.first?.channel ?? follow?.channel }
         var lastPosition: Double {
-            group.videos.filter { $0.started && $0.finishedAt == nil }
+            group.videos.filter { $0.viewingState == .inProgress }
                 .compactMap { $0.progress?.updated }.max() ?? 0
         }
 
@@ -105,8 +105,11 @@ struct SeriesBrowseView: View {
     var body: some View {
         let catalogue = SeriesBrowseCatalogue(groups: model.seriesGroups, followed: model.followed)
         VStack(alignment: .leading, spacing: 21) {
-            header
-            tabs
+            ProgrammeHeader(title: "Séries")
+            ViewThatFits(in: .horizontal) {
+                HStack { tabs; Spacer(minLength: 12); followButton }
+                VStack(alignment: .leading, spacing: 9) { tabs; followButton }
+            }
             switch scope {
             case .overview: overview(catalogue)
             case .catalogue: cataloguePage(catalogue)
@@ -125,14 +128,10 @@ struct SeriesBrowseView: View {
         }
     }
 
-    private var header: some View {
-        HStack(alignment: .center) {
-            Text("Séries").font(CinemaPalette.display(width >= 760 ? 50 : 39))
-                .accessibilityAddTraits(.isHeader)
-            Spacer()
-            Button("Suivre une série", systemImage: "plus") { showingFollow = true }
-                .buttonStyle(CinemaButtonStyle(prominent: false))
-        }
+    private var followButton: some View {
+        Button("Suivre une série", systemImage: "plus") { showingFollow = true }
+            .buttonStyle(CinemaButtonStyle(prominent: false))
+            .fixedSize()
     }
 
     private var tabs: some View {
@@ -287,9 +286,7 @@ private struct SeriesSpotlight: View {
 
     var body: some View {
         let suggested = Video.suggestedEpisode(in: entry.group.videos)
-        let wide = width >= 735
-        ZStack(alignment: .bottomLeading) {
-            ArtworkBackdrop(api: api, artwork: suggested?.thumbnail ?? entry.group.cover, wide: wide)
+        FilmFeature(api: api, artwork: suggested?.thumbnail ?? entry.group.cover, width: width, pictureHeight: 263) {
             VStack(alignment: .leading, spacing: 9) {
                 if entry.lastPosition > 0 || entry.follow != nil {
                     Text(entry.lastPosition > 0 ? "En cours" : "Série suivie")
@@ -297,7 +294,7 @@ private struct SeriesSpotlight: View {
                         .foregroundStyle(CinemaPalette.copper)
                 }
                 Text(entry.group.title)
-                    .font(CinemaPalette.display(wide ? 52 : 37))
+                    .font(CinemaPalette.display(41))
                     .tracking(-1.3).lineLimit(2).minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
                 let count = entry.group.videos.isEmpty ? "En attente d’épisodes" : entry.group.subtitle
@@ -307,16 +304,11 @@ private struct SeriesSpotlight: View {
                 HStack(spacing: 9) {
                     primaryButton("Voir les épisodes", icon: "rectangle.stack", action: show)
                     if let suggested {
-                        Button(suggested.started ? "Reprendre" : "Lire", systemImage: "play.fill") { play(suggested) }
+                        Button(suggested.viewingState == .inProgress ? "Reprendre" : "Lire", systemImage: "play.fill") { play(suggested) }
                             .buttonStyle(CinemaButtonStyle(prominent: false)).disabled(preparing)
                     }
                 }.padding(.top, 5)
             }
-            .frame(maxWidth: wide ? width * 0.63 : .infinity, alignment: .leading)
-            .padding(wide ? 26 : 17)
         }
-        .frame(height: wide ? 258 : 222)
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(CinemaPalette.line).allowsHitTesting(false) }
     }
 }

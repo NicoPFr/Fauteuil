@@ -11,6 +11,9 @@ enum CinemaPalette {
     static let copper = Color(red: 1, green: 0.696, blue: 0.575)
     static let quiet = Color(red: 0.80, green: 0.735, blue: 0.728)
     static let line = Color.white.opacity(0.12)
+    static let brass = Color(red: 0.78, green: 0.54, blue: 0.35)
+    static let frame = brass.opacity(0.27)
+    static let stage = Color(red: 0.087, green: 0.048, blue: 0.059)
 
     static func display(_ size: CGFloat) -> Font {
         .custom("Iowan Old Style", size: size, relativeTo: .largeTitle).weight(.bold)
@@ -56,8 +59,101 @@ func primaryButton(_ title: String, icon: String, action: @escaping () -> Void) 
 }
 
 func sectionHeading(_ title: String) -> some View {
-    Text(title).font(.system(size: 23, weight: .semibold))
-        .tracking(-0.55).accessibilityAddTraits(.isHeader)
+    Text(title).font(CinemaPalette.display(26))
+        .tracking(-0.45).accessibilityAddTraits(.isHeader)
+}
+
+@MainActor private enum TheatreArtwork {
+    static let curtain = Bundle.main.url(forResource: "rideau-fauteuil", withExtension: "jpg")
+        .flatMap(NSImage.init(contentsOf:))
+}
+
+struct TheatreBackdrop: View {
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .trailing) {
+                CinemaPalette.stage
+                if let curtain = TheatreArtwork.curtain {
+                    Image(nsImage: curtain).resizable().scaledToFill()
+                        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .trailing)
+                        .clipped()
+                    LinearGradient(colors: [CinemaPalette.stage, CinemaPalette.stage.opacity(0.72), .clear],
+                                   startPoint: .leading, endPoint: .trailing)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+struct ProgrammeHeader: View {
+    let title: String
+    var subtitle: String? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Capsule().fill(CinemaPalette.brass).frame(width: 32, height: 2)
+                .accessibilityHidden(true)
+            Text(title).font(CinemaPalette.display(47)).tracking(-1.7)
+                .lineLimit(2).minimumScaleFactor(0.68).accessibilityAddTraits(.isHeader)
+            if let subtitle {
+                Text(subtitle).font(.callout).foregroundStyle(CinemaPalette.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 24).padding(.vertical, 19)
+        .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
+        .background { TheatreBackdrop() }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8).strokeBorder(CinemaPalette.frame).allowsHitTesting(false)
+        }
+    }
+}
+
+struct FilmFeature<Caption: View>: View {
+    let api: CatalogueAPI
+    let artwork: String?
+    let width: CGFloat
+    let pictureHeight: CGFloat
+    @ViewBuilder let caption: () -> Caption
+
+    private var wide: Bool { width >= 820 }
+
+    var body: some View {
+        Group {
+            if wide {
+                HStack(spacing: 0) {
+                    copy.frame(width: width * 0.47)
+                    picture.frame(height: pictureHeight)
+                }
+            } else {
+                VStack(spacing: 0) {
+                    picture.frame(height: min(pictureHeight, width * 0.48))
+                    copy
+                }
+            }
+        }
+        .background(CinemaPalette.stage)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay {
+            RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.frame).allowsHitTesting(false)
+        }
+    }
+
+    private var copy: some View {
+        caption().frame(maxWidth: .infinity, alignment: .leading)
+            .padding(wide ? 26 : 19)
+    }
+
+    private var picture: some View {
+        Cover(api: api, path: artwork, size: .feature)
+            .overlay(alignment: wide ? .leading : .bottom) {
+                Rectangle().fill(CinemaPalette.frame)
+                    .frame(width: wide ? 1 : nil, height: wide ? nil : 1)
+                    .allowsHitTesting(false)
+            }
+    }
 }
 
 struct Cover: View {

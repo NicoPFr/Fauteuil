@@ -30,7 +30,7 @@ enum LibraryOrder: String, CaseIterable {
         switch self {
         case .title: return 0
         case .recent: return video.addedAt ?? 0
-        case .progress: return max(video.progress?.updated ?? 0, video.finishedAt ?? 0)
+        case .progress: return max(video.progress?.updated ?? 0, video.lastWatchedAt)
         }
     }
 }
