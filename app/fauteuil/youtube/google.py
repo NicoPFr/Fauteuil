@@ -1,6 +1,7 @@
 """Google authorization and YouTube Data API client."""
 
 import json
+import re
 import ssl
 import subprocess
 import threading
@@ -10,6 +11,7 @@ import urllib.parse as up
 import urllib.request
 from functools import lru_cache
 
+from fauteuil import config
 from fauteuil.storage.database import connect, db
 
 oauth_lock = threading.Lock()
@@ -17,6 +19,34 @@ google_refresh_lock = threading.Lock()
 oauth_attempt = {}
 OAUTH_TTL = 240
 GOOGLE_RECONNECT_MESSAGE = "Ton autorisation Google a expiré ou a été retirée. Reconnecte ton compte pour revoir tes abonnements."
+
+
+def valid_desktop_client(client_id, secret):
+    return bool(
+        isinstance(client_id, str)
+        and isinstance(secret, str)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,200}\.apps\.googleusercontent\.com", client_id)
+        and re.fullmatch(r"[A-Za-z0-9_-]{1,200}", secret)
+    )
+
+
+@lru_cache(maxsize=1)
+def bundled_desktop_client(path):
+    try:
+        with path.open(encoding="utf-8") as file:
+            client = json.load(file)["installed"]
+        ident, secret = client["client_id"], client["client_secret"]
+        if valid_desktop_client(ident, secret):
+            return ident, secret
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return "", ""
+
+
+def desktop_client(override):
+    if override:
+        return override, keychain("get", name="google-client-secret")
+    return bundled_desktop_client(config.APP_ROOT / "google-oauth-desktop.json")
 
 
 def keychain(action, value=None, name="google-refresh"):
@@ -76,11 +106,10 @@ def google_access_token(*, rejected=None):
                 and float(settings.get("google_expiry", 0)) > time.time() + 60
             ):
                 return settings["google_access"]
-            client_id = settings.get("google_client_id")
-            if not client_id:
+            client_id, secret = desktop_client(settings.get("google_client_id"))
+            if not client_id or not secret:
                 return None
             refresh = keychain("get")
-            secret = keychain("get", name="google-client-secret")
         if not refresh:
             return None
         form = {

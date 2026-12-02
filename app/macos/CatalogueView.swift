@@ -5,6 +5,7 @@ struct CatalogueView: View {
     @ObservedObject var model: CatalogueModel
     @FocusState private var searchFocused: Bool
     @State private var settings = false
+    @State private var googleSetup = false
     @State private var genre = ""
     @State private var libraryFilter = ""
     @State private var libraryCategory = ""
@@ -88,14 +89,15 @@ struct CatalogueView: View {
             }
         }
         .background {
-            RadialGradient(colors: [Color(red: 0.078, green: 0.104, blue: 0.158), CinemaPalette.background],
-                           center: .topTrailing, startRadius: 0, endRadius: 880)
+            RadialGradient(colors: [Color(red: 0.15, green: 0.078, blue: 0.088), CinemaPalette.background],
+                           center: .topLeading, startRadius: 0, endRadius: 950)
         }
         .foregroundStyle(CinemaPalette.light)
         .preferredColorScheme(.dark)
         .tint(CinemaPalette.copper)
         .onChange(of: model.focusSearch) { _ in searchFocused = true }
         .sheet(isPresented: $settings) { SettingsView(model: model) }
+        .sheet(isPresented: $googleSetup) { GoogleConnectionView(model: model) }
         .alert("Fauteuil", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") { model.failure = nil }
         } message: { Text(model.failure ?? "") }
@@ -313,7 +315,7 @@ struct CatalogueView: View {
                              })
         } else if model.destination == .subscriptions {
             SubscriptionsView(model: model, scope: $subscriptionScope, channel: $subscriptionChannel,
-                              configure: { settings = true }, open: { video, anchor in
+                              configure: { googleSetup = true }, open: { video, anchor in
                                   returnAnchors[browseKey] = anchor
                                   model.open(video)
                               })
@@ -329,10 +331,19 @@ struct CatalogueView: View {
             if !model.featuredVideos.isEmpty {
                 FeaturedView(model: model, videos: model.featuredVideos, width: width, windowHeight: height)
             } else {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text("Ta médiathèque").font(CinemaPalette.display(42))
-                    primaryButton("Ajouter des vidéos", icon: "plus") { model.importFiles?() }
-                }.padding(.vertical, 35)
+                CinemaInvitation(title: "Prends place.", subtitle: "Retrouve tes chaînes YouTube et tes vidéos locales dans la même médiathèque.") {
+                    if model.google?.connected != true {
+                        let readyToConnect = model.google?.configured == true
+                        primaryButton(readyToConnect ? "Continuer avec Google" : "Retrouver mes abonnements",
+                                      icon: readyToConnect ? "person.crop.circle.badge.plus" : "rectangle.stack") {
+                            go(.subscriptions)
+                            if readyToConnect { model.connectGoogle() }
+                        }
+                        .disabled(model.connectingGoogle)
+                    }
+                    Button("Ajouter des vidéos", systemImage: "plus") { model.importFiles?() }
+                        .buttonStyle(CinemaButtonStyle(prominent: model.google?.connected == true))
+                }
             }
             rail("Reprendre la lecture", videos: resumed, resumed: true)
                 .task(id: nextToResume?.id) {

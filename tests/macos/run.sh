@@ -40,6 +40,6 @@ for ((attempt = 0; attempt < 100; attempt++)); do
 done
 [[ -s "$scratch/port" ]]
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,YouTubeHistoryView}.swift \
+  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView}.swift \
   tests/macos/NativeSmoke.swift -o "$scratch/native-smoke"
 "$scratch/native-smoke" "http://127.0.0.1:$(cat "$scratch/port")" "$CINEMA_IMPORT_TOKEN"

@@ -1,17 +1,56 @@
 from http.client import HTTPConnection
 from io import BytesIO
 import json
+import time
 from unittest.mock import call, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from fauteuil.catalogue.metadata import add
+from fauteuil import config
 from fauteuil.storage.database import db
 from fauteuil.youtube import google, subscriptions
 from gateway_fixture import GatewayTestCase
 
 
 class SubscriptionsTest(GatewayTestCase):
+    def test_bundled_client_starts_a_fresh_install_and_renews_without_a_local_override(self):
+        bundled_id = "distribution.apps.googleusercontent.com"
+        desktop = self.data / "google-oauth-desktop.json"
+        desktop.write_text(json.dumps({
+            "installed": {"client_id": bundled_id, "client_secret": "fixture-desktop"},
+        }), encoding="utf-8")
+        self.enterContext(patch.object(config, "APP_ROOT", self.data))
+        self.enterContext(patch.dict(google.oauth_attempt, {}, clear=True))
+        self.enterContext(patch.dict("os.environ", {"CINEMA_IMPORT_TOKEN": "fixture-native"}))
+        with patch.object(google, "keychain", return_value=None):
+            status = self.request("/api/google/status")
+            self.assertTrue(status["configured"])
+            self.assertFalse(status["connected"])
+            client = HTTPConnection("127.0.0.1", self.server.server_port, timeout=4)
+            self.addCleanup(client.close)
+            client.request("POST", "/api/google/start", json.dumps({"native": True}), {
+                "Content-Type": "application/json", "X-Cinema-Import": "fixture-native",
+            })
+            response = client.getresponse()
+            self.assertEqual(response.status, 200)
+            query = parse_qs(urlsplit(json.loads(response.read())["authorization_url"]).query)
+            self.assertEqual(query["client_id"], [bundled_id])
+            self.assertEqual(query["code_challenge_method"], ["S256"])
+
+        with (
+            patch.object(google, "keychain", return_value="fixture-refresh"),
+            patch.object(google.urllib.request, "urlopen", return_value=BytesIO(
+                b'{"access_token":"fixture-new","expires_in":3600}'
+            )) as exchange,
+        ):
+            self.assertEqual(google.google_access_token(), "fixture-new")
+        form = parse_qs(exchange.call_args.args[0].data.decode())
+        self.assertEqual(form["client_id"], [bundled_id])
+        self.assertEqual(form["client_secret"], ["fixture-desktop"])
+        self.assertGreater(float(db("select value from settings where key='google_expiry'")[0]["value"]), time.time())
+        self.assertFalse(db("select value from settings where key='google_client_id'"))
+
     def test_feed_survives_an_outage_and_clears_on_disconnect(self):
         db("insert into settings values('google_access','fixture')", write=True)
         ident = "aaaaaaaaaaa"

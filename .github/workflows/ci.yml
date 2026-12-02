@@ -28,7 +28,18 @@ jobs:
       - name: Test the native catalogue and AVKit player
         run: make test-native
       - name: Build universal app
-        run: make universal
+        env:
+          FAUTEUIL_DESKTOP_CLIENT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.FAUTEUIL_DESKTOP_CLIENT || '' }}
+        run: |
+          if [[ -z "$FAUTEUIL_DESKTOP_CLIENT" ]]; then
+            make universal
+          else
+            umask 077
+            client_file=$(mktemp)
+            trap 'rm -f -- "$client_file"' EXIT
+            printf '%s' "$FAUTEUIL_DESKTOP_CLIENT" > "$client_file"
+            FAUTEUIL_GOOGLE_OAUTH_FILE="$client_file" make universal
+          fi
       - name: Package app
         run: ditto -c -k --sequesterRsrc --keepParent build/Fauteuil.app build/Fauteuil-macOS-universal.zip
       - uses: actions/upload-artifact@v4

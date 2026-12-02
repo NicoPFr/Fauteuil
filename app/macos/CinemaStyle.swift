@@ -3,13 +3,13 @@ import ImageIO
 import SwiftUI
 
 enum CinemaPalette {
-    static let background = Color(red: 0.046, green: 0.056, blue: 0.082)
-    static let panel = Color(red: 0.073, green: 0.085, blue: 0.119)
-    static let velvet = Color(red: 0.21, green: 0.075, blue: 0.115)
-    static let selection = Color(red: 0.20, green: 0.10, blue: 0.145)
-    static let light = Color(red: 0.985, green: 0.954, blue: 0.924)
-    static let copper = Color(red: 1, green: 0.699, blue: 0.578)
-    static let quiet = Color(red: 0.71, green: 0.73, blue: 0.79)
+    static let background = Color(red: 0.071, green: 0.053, blue: 0.061)
+    static let panel = Color(red: 0.10, green: 0.069, blue: 0.079)
+    static let velvet = Color(red: 0.31, green: 0.066, blue: 0.104)
+    static let selection = Color(red: 0.25, green: 0.097, blue: 0.128)
+    static let light = Color(red: 0.985, green: 0.939, blue: 0.868)
+    static let copper = Color(red: 1, green: 0.696, blue: 0.575)
+    static let quiet = Color(red: 0.80, green: 0.735, blue: 0.728)
     static let line = Color.white.opacity(0.12)
 
     static func display(_ size: CGFloat) -> Font {

@@ -129,7 +129,13 @@ struct SubscriptionsView: View {
     var body: some View {
         let catalogue = SubscriptionCatalogue(latest: model.subscriptions, channels: model.subscriptionChannels, library: model.library)
         VStack(alignment: .leading, spacing: 21) {
-            header
+            if catalogue.entries.isEmpty && model.google?.connected != true {
+                CinemaInvitation(title: "Tes abonnements", subtitle: "Retrouve les dernières vidéos des chaînes que tu suis sur YouTube.") {
+                    GoogleAccountSummary(model: model, configure: configure, prominent: true)
+                }
+            } else {
+                header
+            }
             historyAuthorization
             if let notice = model.subscriptionNotice, !notice.isEmpty,
                model.google?.connected == true || !catalogue.entries.isEmpty {

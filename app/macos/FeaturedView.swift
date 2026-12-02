@@ -8,57 +8,71 @@ struct FeaturedView: View {
     @State private var selected: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var wide: Bool { width >= 875 }
-    private var height: CGFloat {
-        if wide { return min(445, max(325, windowHeight * 0.44)) }
-        return min(402, max(305, width * 0.65))
-    }
+    private var wide: Bool { width >= 830 }
+    private var pictureHeight: CGFloat { min(380, max(260, windowHeight * 0.43)) }
 
     var body: some View {
         if let video = videos.first(where: { $0.id == selected }) ?? videos.first {
-            ZStack(alignment: .bottomLeading) {
-                ArtworkBackdrop(api: model.api, artwork: video.thumbnail, wide: wide)
-                    .id(video.id)
-                    .transition(.opacity)
-                VStack(alignment: .leading, spacing: wide ? 14 : 10) {
-                    Text(video.started ? "Reprendre la lecture" : "À l’affiche")
-                        .textCase(.uppercase)
-                        .font(.system(size: 10, weight: .bold)).tracking(2.5)
-                        .foregroundStyle(CinemaPalette.copper)
-                    Text(video.title)
-                        .font(CinemaPalette.display(wide ? 76 : 53))
-                        .tracking(wide ? -3 : -1.6).lineLimit(wide ? 2 : 3).minimumScaleFactor(0.65)
-                        .shadow(color: .black.opacity(0.45), radius: 7, y: 3)
-                        .accessibilityAddTraits(.isHeader)
-                    MetadataLine(video: video, showChannel: false)
-                    if let subtitle = video.remainingLabel, let progress = video.progress {
-                        HStack(spacing: 10) {
-                            PlaybackMeter(progress: progress).frame(width: 80)
-                            Text(subtitle).font(.caption).foregroundStyle(CinemaPalette.light.opacity(0.79))
-                        }
+            VStack(alignment: .leading, spacing: 0) {
+                if wide {
+                    HStack(spacing: 0) {
+                        caption(video).frame(width: min(440, width * 0.40))
+                        still(video).frame(height: pictureHeight)
                     }
-                    HStack(spacing: 9) {
-                        primaryButton(video.started ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
-                            .disabled(model.preparing)
-                        Button { model.open(video) } label: { Label("Voir la fiche", systemImage: "info.circle") }
-                            .buttonStyle(CinemaButtonStyle(prominent: false))
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        still(video).frame(height: min(260, max(160, width * 0.40)))
+                        caption(video)
                     }
                 }
-                .frame(maxWidth: wide ? width * 0.57 : .infinity, alignment: .leading)
-                .padding(wide ? 35 : 20)
-                .padding(.bottom, wide || videos.count == 1 ? 0 : 25)
                 if videos.count > 1 {
-                    chooser(active: video.id)
-                        .padding(.horizontal, wide ? 24 : 20)
-                        .padding(.bottom, wide ? 26 : 12)
-                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    Rectangle().fill(CinemaPalette.line).frame(height: 1)
+                    chooser(active: video.id).padding(.horizontal, 22).padding(.vertical, 10)
                 }
             }
-            .frame(height: height)
-            .clipShape(RoundedRectangle(cornerRadius: 15))
-            .overlay { RoundedRectangle(cornerRadius: 15).strokeBorder(.white.opacity(0.13)).allowsHitTesting(false) }
+            .background(CinemaPalette.panel)
+            .clipShape(RoundedRectangle(cornerRadius: 13))
+            .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(CinemaPalette.line).allowsHitTesting(false) }
             .task(id: video.id) { await model.api.warmPlayback(for: video) }
         }
+    }
+
+    private func still(_ video: Video) -> some View {
+        Cover(api: model.api, path: video.thumbnail, size: .feature)
+            .id(video.id)
+            .transition(.opacity)
+    }
+
+    private func caption(_ video: Video) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            HStack(spacing: 9) {
+                Rectangle().frame(width: 24, height: 1)
+                Text(video.started ? "Reprendre la lecture" : "À l’affiche")
+                    .textCase(.uppercase)
+                    .font(.system(size: 11, weight: .semibold)).tracking(2.0)
+            }
+            .foregroundStyle(CinemaPalette.copper)
+            Text(video.title)
+                .font(CinemaPalette.display(wide ? 51 : 41))
+                .tracking(-1.5).lineLimit(3).minimumScaleFactor(0.70)
+                .accessibilityAddTraits(.isHeader)
+            MetadataLine(video: video)
+            if let subtitle = video.remainingLabel, let progress = video.progress {
+                HStack(spacing: 10) {
+                    PlaybackMeter(progress: progress).frame(width: 80)
+                    Text(subtitle).font(.caption).foregroundStyle(CinemaPalette.quiet)
+                }
+            }
+            HStack(spacing: 9) {
+                primaryButton(video.started ? "Reprendre" : "Lire", icon: "play.fill") { model.play(video) }
+                    .disabled(model.preparing)
+                Button("Voir la fiche") { model.open(video) }
+                    .buttonStyle(CinemaButtonStyle(prominent: false))
+            }
+            .padding(.top, 5)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(wide ? 30 : 20)
     }
 
     private func chooser(active id: String) -> some View {

@@ -141,15 +141,15 @@ def _token(profile, job, *, force=False):
     if token.get("grant") != job["grant_id"]:
         raise ConsentExpired
     settings = db("select value from settings where key='google_client_id'")
-    if token.get("client_id") and (not settings or token["client_id"] != settings[0]["value"]):
+    client_id, secret = google.desktop_client(settings[0]["value"] if settings else None)
+    if token.get("client_id") and token["client_id"] != client_id:
         raise ConsentExpired
     if not force and token["expiry"] > time.time() + 60:
         return token["access"]
-    secret = google.keychain("get", name="google-client-secret")
-    if not settings or not secret:
+    if not client_id or not secret:
         raise ConsentExpired
     form = up.urlencode({
-        "client_id": settings[0]["value"], "client_secret": secret,
+        "client_id": client_id, "client_secret": secret,
         "refresh_token": token["refresh"], "grant_type": "refresh_token",
     }).encode()
     request = urllib.request.Request("https://oauth2.googleapis.com/token", data=form,

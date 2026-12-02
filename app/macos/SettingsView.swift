@@ -1,13 +1,11 @@
-import AppKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @ObservedObject var model: CatalogueModel
     @Environment(\.dismiss) private var dismiss
     @State private var profileName = ""
     @State private var playlistURL = ""
-    @State private var importingCredentials = false
+    @State private var googleSetup = false
 
     var body: some View {
         VStack(spacing: 13) {
@@ -56,14 +54,8 @@ struct SettingsView: View {
                     }
                 }
                 Section("Compte Google") {
-                    GoogleAccountSummary(model: model) { importingCredentials = true }
-                    if model.google?.configured != true {
-                        Button("Activer l’API YouTube dans Google Cloud…") {
-                            Task { await model.command("api/google/setup", body: ["step": "api"], refresh: false) }
-                        }
-                        Link("Consulter le guide de connexion", destination: URL(string:
-                            "https://github.com/NicoPFr/Fauteuil/blob/main/docs/CONFIGURER_GOOGLE.md")!)
-                    } else if model.google?.connected == true {
+                    GoogleAccountSummary(model: model, configure: { googleSetup = true })
+                    if model.google?.connected == true {
                         Button("Se déconnecter") { Task { await model.disconnectGoogle() } }
                     }
                 }
@@ -113,9 +105,7 @@ struct SettingsView: View {
             await model.refreshGoogle()
             await usage
         }
-        .fileImporter(isPresented: $importingCredentials, allowedContentTypes: [.json]) { result in
-            Task { await importGoogle(result) }
-        }
+        .sheet(isPresented: $googleSetup) { GoogleConnectionView(model: model) }
         .alert("Fauteuil", isPresented: Binding(get: { model.failure != nil }, set: { if !$0 { model.failure = nil } })) {
             Button("OK") { model.failure = nil }
         } message: { Text(model.failure ?? "") }
@@ -123,27 +113,12 @@ struct SettingsView: View {
 
     private func bytes(_ value: Int64) -> String { ByteCountFormatter.string(fromByteCount: value, countStyle: .file) }
 
-    private func importGoogle(_ result: Result<URL, Error>) async {
-        do {
-            let url = try result.get()
-            let scoped = url.startAccessingSecurityScopedResource()
-            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-            let data = try Data(contentsOf: url)
-            let json = try JSONSerialization.jsonObject(with: data) as? [String: [String: Any]]
-            guard let installed = json?["installed"],
-                  let id = installed["client_id"] as? String, let secret = installed["client_secret"] as? String else {
-                throw CatalogueAPI.Failure(text: "Sélectionne le fichier OAuth d’une application de bureau.")
-            }
-            let _: APIReply = try await model.api.post("api/google/settings", body: ["client_id": id, "client_secret": secret])
-            await model.refreshGoogle()
-            if model.google?.connected != true { model.connectGoogle() }
-        } catch { model.report(error) }
-    }
 }
 
 struct GoogleAccountSummary: View {
     @ObservedObject var model: CatalogueModel
     let configure: () -> Void
+    var prominent = false
 
     var body: some View {
         let status = model.google
@@ -155,11 +130,11 @@ struct GoogleAccountSummary: View {
                 }
             } else if let status {
                 if !status.configured {
-                    Button(status.status == "configuration_required" ? "Réimporter la configuration Google…" : "Configurer Google…",
+                    Button(status.status == "configuration_required" ? "Réparer la connexion…" : "Options de connexion…",
                            systemImage: "person.crop.circle.badge.plus", action: configure)
                 } else if !status.connected || model.subscriptionNeedsConsent {
                     let reconnect = status.status == "reauthorize" || model.subscriptionNeedsConsent
-                    Button(reconnect ? "Reconnecter Google" : "Connecter Google", systemImage: "person.crop.circle.badge.plus") {
+                    Button(reconnect ? "Reconnecter Google" : "Continuer avec Google", systemImage: "person.crop.circle.badge.plus") {
                         model.connectGoogle()
                     }
                 } else {
@@ -171,10 +146,10 @@ struct GoogleAccountSummary: View {
                     Text(status.message).font(.callout).foregroundStyle(CinemaPalette.quiet)
                 }
             } else {
-                Button("Vérifier la connexion Google") { Task { await model.refreshGoogle() } }
+                ProgressView().controlSize(.small).accessibilityLabel("Vérification de la connexion Google")
             }
         }
-        .buttonStyle(CinemaButtonStyle(prominent: false))
+        .buttonStyle(CinemaButtonStyle(prominent: prominent))
     }
 }
 

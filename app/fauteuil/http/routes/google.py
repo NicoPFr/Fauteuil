@@ -278,8 +278,8 @@ class GoogleRoutes:
                 "select key,value from settings where key in "
                 "('google_client_id','google_access','google_reconnect')"
             )}
-            client = settings.get("google_client_id", "")
-            configured = bool(client and google.keychain("get", name="google-client-secret"))
+            client, secret = google.desktop_client(settings.get("google_client_id"))
+            configured = bool(client and secret)
             refresh = bool(configured and google.keychain("get"))
             state = query.get("state", [""])[0] if self.native_request() else ""
             attempt = oauth_attempt.get(state, {}) if state else next(
@@ -344,9 +344,7 @@ class GoogleRoutes:
     def google_settings(self, d):
         client_id = str(d.get("client_id") or "").strip()
         secret = str(d.get("client_secret") or "").strip()
-        if not re.fullmatch(
-            r"[A-Za-z0-9_-]{1,200}\.apps\.googleusercontent\.com", client_id
-        ) or not re.fullmatch(r"[A-Za-z0-9_-]{1,200}", secret):
+        if not google.valid_desktop_client(client_id, secret):
             return self.send_json(
                 {
                     "ok": False,
@@ -399,14 +397,13 @@ class GoogleRoutes:
             return self.send_error(403)
         with oauth_lock:
             client = db("select value from settings where key='google_client_id'")
-            secret = google.keychain("get", name="google-client-secret")
-            if not client or not client[0]["value"] or not secret:
+            client_id, secret = google.desktop_client(client[0]["value"] if client else None)
+            if not client_id or not secret:
                 return self.send_json(
                     {
-                        "error": "La configuration OAuth de Fauteuil est requise une seule fois. Utilise le lien de configuration dans cette fenêtre."
+                        "error": "Cette édition de Fauteuil doit être configurée avant de se connecter à Google."
                     }
                 )
-            client_id = client[0]["value"]
             state = secrets.token_urlsafe(24)
             verifier = secrets.token_urlsafe(48)
             challenge = (

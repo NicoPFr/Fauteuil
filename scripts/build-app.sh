@@ -29,7 +29,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$RESOURCES/downloader
 NATIVE_LIBRARY="$APP/Contents/Frameworks/FauteuilMediaScan.dylib"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 NATIVE_FLAGS=(-isysroot "$SDK" -mmacosx-version-min=13.0 -O2 -Wall -Wextra -fvisibility=hidden -dynamiclib)
-SWIFT_SOURCES=("$ROOT"/app/macos/{Cinema,CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,YouTubeHistoryView}.swift)
+SWIFT_SOURCES=("$ROOT"/app/macos/{Cinema,CatalogueAPI,CatalogueModel,CatalogueView,Playback,SettingsView,Subtitles,CinemaStyle,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView}.swift)
 for target in "${targets[@]}"; do
   swiftc -parse-as-library -O -sdk "$SDK" -target "$target-apple-macos13.0" -framework AppKit -framework SwiftUI -framework AVKit "${SWIFT_SOURCES[@]}" -o "$WORK/Cinema-$target"
   clang -arch "$target" "${NATIVE_FLAGS[@]}" "$ROOT/app/native/media_scan.c" -o "$WORK/MediaScan-$target.dylib"
@@ -42,6 +42,22 @@ else
   cp "$WORK/MediaScan-${targets[0]}.dylib" "$NATIVE_LIBRARY"
 fi
 cp "$ROOT/app/macos/Info.plist" "$APP/Contents/Info.plist"
+if [[ -n "${FAUTEUIL_GOOGLE_OAUTH_FILE:-}" ]]; then
+  PYTHONPATH="$ROOT/app" python3 -B - "$FAUTEUIL_GOOGLE_OAUTH_FILE" "$RESOURCES/google-oauth-desktop.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+from fauteuil.youtube.google import bundled_desktop_client
+
+client_id, client_secret = bundled_desktop_client(Path(sys.argv[1]))
+if not client_id or not client_secret:
+    raise SystemExit("Fauteuil requires a Google OAuth client of type Desktop app.")
+Path(sys.argv[2]).write_text(json.dumps({
+    "installed": {"client_id": client_id, "client_secret": client_secret},
+}), encoding="utf-8")
+PY
+fi
 if [[ "${FAUTEUIL_BUNDLE_RUNTIME:-0}" == 1 ]]; then
   /usr/libexec/PlistBuddy -c 'Add :FauteuilBundledRuntime bool true' "$APP/Contents/Info.plist"
   mkdir -p "$RESOURCES/runtime"
@@ -68,6 +84,7 @@ cp "$ROOT/ytmp4.sh" "$ROOT/ytmp4-page.py" "$ROOT/ytmp4-stream.py" "$RESOURCES/do
   done < <(find fauteuil -type f -name '*.py' -print0)
 )
 cp "$ROOT/branding/Fauteuil.icns" "$RESOURCES/Fauteuil.icns"
+cp "$ROOT/branding/salle-fauteuil.jpg" "$RESOURCES/salle-fauteuil.jpg"
 chmod +x "$APP/Contents/MacOS/Cinema" "$RESOURCES/downloader/ytmp4.sh"
 (
   cd "$RESOURCES"
