@@ -47,36 +47,10 @@ struct CatalogueView: View {
                             toolbar(wide: desktop)
                                 .zIndex(1)
                             ZStack(alignment: .topTrailing) {
-                                ScrollViewReader { scroll in
-                                    ScrollView {
-                                        VStack(alignment: .leading, spacing: 24) {
-                                            content(width: width, height: geometry.size.height)
-                                        }
-                                        .id("top")
-                                        .frame(width: width, alignment: .leading)
-                                        .padding(.top, 18).padding(.bottom, 36)
-                                        .frame(maxWidth: .infinity)
-                                        .environment(\.catalogueWidth, width)
-                                        .environment(\.seasonalViewportHeight, geometry.size.height)
-                                    }
-                                    .coordinateSpace(name: "seasonal-catalogue")
-                                    .onChange(of: pageKey) { route in
-                                        scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
-                                    }
-                                    .onChange(of: seriesScope) { _ in
-                                        guard model.destination == .series, model.collection == nil, model.detail == nil else { return }
-                                        seriesFilter = ""
-                                        returnAnchors.removeValue(forKey: browseKey)
-                                        scroll.scrollTo("top", anchor: .top)
-                                    }
-                                    .onChange(of: subscriptionScope) { _ in
-                                        guard model.destination == .subscriptions, model.detail == nil else { return }
-                                        returnAnchors.removeValue(forKey: browseKey)
-                                        scroll.scrollTo("top", anchor: .top)
-                                    }
-                                    .onAppear {
-                                        if let anchor = returnAnchors[pageKey] { scroll.scrollTo(anchor, anchor: .top) }
-                                    }
+                                if model.destination == .orangeTV && model.detail == nil && model.collection == nil && model.searchTerm == nil {
+                                    OrangeTVView()
+                                } else {
+                                    catalogueScroll(width: width, height: geometry.size.height)
                                 }
                                 if searchFocused && model.searchTerm == nil &&
                                     !model.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -119,6 +93,40 @@ struct CatalogueView: View {
         }
     }
 
+    private func catalogueScroll(width: CGFloat, height: CGFloat) -> some View {
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    content(width: width, height: height)
+                }
+                .id("top")
+                .frame(width: width, alignment: .leading)
+                .padding(.top, 18).padding(.bottom, 36)
+                .frame(maxWidth: .infinity)
+                .environment(\.catalogueWidth, width)
+                .environment(\.seasonalViewportHeight, height)
+            }
+            .coordinateSpace(name: "seasonal-catalogue")
+            .onChange(of: pageKey) { route in
+                scroll.scrollTo(returnAnchors[route] ?? "top", anchor: .top)
+            }
+            .onChange(of: seriesScope) { _ in
+                guard model.destination == .series, model.collection == nil, model.detail == nil else { return }
+                seriesFilter = ""
+                returnAnchors.removeValue(forKey: browseKey)
+                scroll.scrollTo("top", anchor: .top)
+            }
+            .onChange(of: subscriptionScope) { _ in
+                guard model.destination == .subscriptions, model.detail == nil else { return }
+                returnAnchors.removeValue(forKey: browseKey)
+                scroll.scrollTo("top", anchor: .top)
+            }
+            .onAppear {
+                if let anchor = returnAnchors[pageKey] { scroll.scrollTo(anchor, anchor: .top) }
+            }
+        }
+    }
+
     private var brand: some View {
         Button {
             go(.home)
@@ -153,7 +161,7 @@ struct CatalogueView: View {
             brand.padding(.leading, 6).padding(.top, 14).padding(.bottom, 24)
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach([Destination.home, .series, .subscriptions]) { navigationButton($0, vertical: true) }
+                    ForEach([Destination.home, .series, .subscriptions, .orangeTV]) { navigationButton($0, vertical: true) }
                     Divider().padding(.vertical, 8)
                     ForEach([Destination.library, .saved, .offline, .playlists, .history]) { navigationButton($0, vertical: true) }
                 }.padding(.vertical, 1)
@@ -209,7 +217,7 @@ struct CatalogueView: View {
                     ForEach([Destination.home, .series, .subscriptions, .library, .offline]) { navigationButton($0) }
                     Spacer(minLength: 1)
                     Menu {
-                        ForEach([Destination.saved, .playlists, .history]) { entry in
+                        ForEach([Destination.orangeTV, .saved, .playlists, .history]) { entry in
                             Button(entry.rawValue, systemImage: entry.symbol) { go(entry) }
                         }
                     } label: { Label("Plus", systemImage: "ellipsis") }
@@ -424,7 +432,7 @@ struct CatalogueView: View {
             }
         case .films:
             filmsDestination
-        case .home, .series, .subscriptions: EmptyView()
+        case .home, .series, .subscriptions, .orangeTV: EmptyView()
         }
     }
 

@@ -6,6 +6,7 @@ enum Destination: String, CaseIterable, Identifiable {
     case home = "Accueil", library = "Bibliothèque", films = "Films", series = "Séries"
     case subscriptions = "Abonnements", playlists = "Playlists", saved = "Ma liste"
     case offline = "Hors ligne", history = "Historique"
+    case orangeTV = "TV d’Orange"
     var id: Self { self }
 
     var symbol: String {
@@ -19,6 +20,7 @@ enum Destination: String, CaseIterable, Identifiable {
         case .saved: return "bookmark"
         case .offline: return "arrow.down.circle"
         case .history: return "clock"
+        case .orangeTV: return "tv"
         }
     }
 }

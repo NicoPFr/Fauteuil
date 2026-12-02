@@ -12,6 +12,7 @@ struct NativeSmoke {
             do {
                 try testSeasonCalendar()
                 try testRankedProgramme()
+                try testOrangeTVNavigation()
                 try await testWindowedControls()
                 try await run()
                 print("PASS: native catalogue, opening clip, AVKit playback, keyboard controls, return and saved position")
@@ -68,6 +69,20 @@ struct NativeSmoke {
         let charts = RankedProgramme(subscriptions: [sample[2]], trends: Array(sample.prefix(2)))
         try require(!charts.fromSubscriptions && charts.videos.map(\.id) == ["a", "b"],
                     "Les tendances doivent conserver l’ordre publié par YouTube.")
+    }
+
+    private static func testOrangeTVNavigation() throws {
+        try require(OrangeTVSection.allCases.map(\.url.path) == ["/en-direct/programmes-en-cours", "/replay", "/enregistreur"],
+                    "Les raccourcis doivent viser les rubriques du portail Orange.")
+        for section in OrangeTVSection.allCases {
+            try require(OrangeTVBrowser.allows(section.url, topLevel: true), "Une page Orange est bloquée.")
+        }
+        try require(OrangeTVBrowser.allows(URL(string: "https://login.orange.fr/")!, topLevel: true),
+                    "Orange doit pouvoir afficher son identification dans Fauteuil.")
+        for text in ["https://orange.fr.example.org/", "https://tv.orange.fr@sub.example.org/",
+                     "http://tv.orange.fr/", "https://tv.orange.fr:8765/", "http://127.0.0.1:8765/"] {
+            try require(!OrangeTVBrowser.allows(URL(string: text)!, topLevel: true), "La vue Orange accepte une navigation externe.")
+        }
     }
 
     private static func videoSurface(in view: NSView, matching: @escaping (VideoSurface) -> Bool = { _ in true }) -> VideoSurface? {
