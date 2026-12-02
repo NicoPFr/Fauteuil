@@ -83,6 +83,15 @@ struct NativeSmoke {
                      "http://tv.orange.fr/", "https://tv.orange.fr:8765/", "http://127.0.0.1:8765/"] {
             try require(!OrangeTVBrowser.allows(URL(string: text)!, topLevel: true), "La vue Orange accepte une navigation externe.")
         }
+        try require(OrangeTVBrowser.safariProduct(version: "27.2") == "Version/27.2 Safari/605.1.15",
+                    "Orange doit reconnaître le produit WebKit compatible avec son lecteur Safari.")
+        let current = URL(string: "https://tv.orange.fr/enregistreur/programme?code=interne#lecture")
+        let browserURL = OrangeTVBrowser.handoffURL(current, section: .recordings)
+        try require(browserURL.absoluteString == "https://tv.orange.fr/enregistreur/programme",
+                    "La reprise dans Safari doit conserver le chemin du programme et utiliser sa session.")
+        let login = URL(string: "https://login.orange.fr/?return_url=https://tv.orange.fr/enregistreur")
+        try require(OrangeTVBrowser.handoffURL(login, section: .recordings) == OrangeTVSection.recordings.url,
+                    "La reprise externe doit renvoyer à Orange depuis un éventuel écran de connexion.")
     }
 
     private static func videoSurface(in view: NSView, matching: @escaping (VideoSurface) -> Bool = { _ in true }) -> VideoSurface? {
