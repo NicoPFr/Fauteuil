@@ -52,7 +52,7 @@ Apple n’a pas notarié la release. macOS peut demander une confirmation dans *
 
 **Où restent mes vidéos et mes réglages ?** Les fichiers ajoutés restent à leur emplacement. Fauteuil conserve les copies préparées, les métadonnées et les préférences sur le Mac. Les jetons durables sont stockés dans le Trousseau. [Architecture et stockage](docs/ARCHITECTURE.md)
 
-**Comment enregistrer la TV d’Orange ?** Sur macOS 15 ou ultérieur, lance une vidéo dans l’onglet **TV d’Orange**, puis clique sur **Enregistrer**. Tu peux passer à une autre app en laissant une partie de la fenêtre Fauteuil visible. Quand tu arrêtes la capture, le MP4 se trouve dans `~/Movies/Fauteuil/TV d’Orange`. Une vidéo protégée peut apparaître noire dans la capture.
+**Comment enregistrer la TV d’Orange ?** Sur macOS 15 ou ultérieur, lance le programme dans l’onglet **TV d’Orange**, puis ouvre **Enregistrer**. Avec **Enregistrer en arrière-plan, son du Mac coupé**, Fauteuil passe derrière les autres fenêtres et coupe la sortie audio active du Mac pendant la capture. La piste audio reste demandée pour le fichier. Laisse la fenêtre ouverte sur l’onglet Orange. Cliquer sur **Arrêter** enregistre le MP4 dans `~/Movies/Fauteuil/TV d’Orange`. Les programmes dont macOS protège l’image peuvent apparaître noirs dans la capture.
 
 **Tous les titres YouTube sont-ils disponibles ?** La disponibilité dépend des restrictions de la vidéo et des formats proposés par YouTube. Enregistre uniquement les contenus que tu es autorisé à télécharger.
 

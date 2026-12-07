@@ -36,6 +36,7 @@ struct FauteuilRelease {
 @MainActor
 final class AppUpdates {
     private var running = false
+    private var offeringInstallation = false
     private var lastCheck: Date?
     private var offeredTag: String?
     private let session: URLSession
@@ -47,9 +48,13 @@ final class AppUpdates {
         session = URLSession(configuration: settings)
     }
 
-    func offerInstallation(in window: NSWindow, relaunch: (URL) throws -> Void) async -> Bool {
-        guard AppDeployment.bundled,
-              let offer = AppDeployment.offer(for: Bundle.main.bundleURL) else { return false }
+    func offerInstallation(in window: NSWindow, manual: Bool = false, relaunch: (URL) throws -> Void) async -> Bool {
+        let copy = Bundle.main.bundleURL
+        guard AppDeployment.bundled, window.attachedSheet == nil, !offeringInstallation,
+              AppDeployment.canOfferInstallation(for: copy, manual: manual),
+              let offer = AppDeployment.offer(for: copy) else { return false }
+        offeringInstallation = true
+        defer { offeringInstallation = false }
         let alert = NSAlert()
         switch offer {
         case .install:
@@ -64,8 +69,11 @@ final class AppUpdates {
             alert.informativeText = "Ouvre la copie déjà présente dans Applications."
             alert.addButton(withTitle: "Ouvrir Fauteuil")
         }
-        alert.addButton(withTitle: "Plus tard")
-        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return false }
+        alert.addButton(withTitle: "Plus tard").keyEquivalent = "\u{1b}"
+        guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else {
+            AppDeployment.deferInstallation(of: copy)
+            return false
+        }
         do {
             let destination = offer.destination
             switch offer {
@@ -79,6 +87,8 @@ final class AppUpdates {
             case .open:
                 try AppDeployment.validate(destination)
             }
+            // Launch Services can present a relocated bundle through a translocated path.
+            AppDeployment.deferInstallation(of: copy)
             try relaunch(destination)
             return true
         } catch {
@@ -88,9 +98,10 @@ final class AppUpdates {
     }
 
     func check(in window: NSWindow, manual: Bool, relaunch: (URL) throws -> Void) async {
-        guard !running, window.attachedSheet == nil else { return }
-        guard manual || (AppDeployment.bundled && lastCheck.map { Date().timeIntervalSince($0) > 12 * 3600 } != false)
-        else { return }
+        guard !running, !offeringInstallation, window.attachedSheet == nil else { return }
+        let installed = AppDeployment.wasRelaunched() || AppDeployment.isInstalled(Bundle.main.bundleURL)
+        guard manual || (AppDeployment.bundled && installed
+                         && lastCheck.map { Date().timeIntervalSince($0) > 12 * 3600 } != false) else { return }
         running = true
         lastCheck = Date()
         defer { running = false }

@@ -13,6 +13,8 @@ struct FauteuilVersion: Comparable {
         parts = numbers
     }
 
+    var string: String { parts.map(String.init).joined(separator: ".") }
+
     static func < (lhs: Self, rhs: Self) -> Bool {
         lhs.parts.lexicographicallyPrecedes(rhs.parts)
     }
@@ -22,6 +24,8 @@ enum AppDeployment {
     static let identifier = "io.github.nicopfr.fauteuil"
     private static let installName = "Fauteuil.app"
     private static let relaunchFlag = "--fauteuil-relaunch"
+    private static let installedLaunchFlag = "--fauteuil-installed-launch"
+    private static let deferredInstallKey = "deferredInstallationBuild"
     private static let files = FileManager.default
 
     struct Failure: LocalizedError {
@@ -55,8 +59,11 @@ enum AppDeployment {
     }
 
     static func isInstalled(_ url: URL, in folders: [URL] = applicationsFolders) -> Bool {
-        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
-        return folders.contains { path.hasPrefix($0.resolvingSymlinksInPath().standardizedFileURL.path + "/") }
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+        return folders.contains {
+            let folder = $0.resolvingSymlinksInPath().standardizedFileURL.pathComponents
+            return path.count > folder.count && path.starts(with: folder)
+        }
     }
 
     static func installedIdentity(_ url: URL) -> (version: FauteuilVersion, build: Int)? {
@@ -67,6 +74,29 @@ enum AppDeployment {
               let version = (plist["CFBundleShortVersionString"] as? String).flatMap(FauteuilVersion.init)
         else { return nil }
         return (version, (plist["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0)
+    }
+
+    static func wasRelaunched(arguments: [String] = CommandLine.arguments) -> Bool {
+        arguments.dropFirst().contains(installedLaunchFlag)
+    }
+
+    static func canOfferInstallation(for source: URL, manual: Bool, arguments: [String] = CommandLine.arguments,
+                                     in folders: [URL] = applicationsFolders, defaults: UserDefaults = .standard) -> Bool {
+        guard !wasRelaunched(arguments: arguments), !isInstalled(source, in: folders),
+              let build = installationBuild(of: source) else { return false }
+        return manual || defaults.string(forKey: deferredInstallKey) != build
+    }
+
+    static func deferInstallation(of source: URL, defaults: UserDefaults = .standard) {
+        if let build = installationBuild(of: source) { defaults.set(build, forKey: deferredInstallKey) }
+    }
+
+    private static func installationBuild(of url: URL) -> String? {
+        installedIdentity(url).map { "\($0.version.string).\($0.build)" }
+    }
+
+    static func launchArguments(for app: URL) -> [String] {
+        ["-n", app.standardizedFileURL.path, "--args", installedLaunchFlag]
     }
 
     static func offer(for source: URL, in folders: [URL] = applicationsFolders) -> InstallOffer? {
@@ -128,7 +158,7 @@ enum AppDeployment {
         let helper = Process()
         helper.executableURL = Bundle(url: app)?.executableURL
         guard helper.executableURL != nil else { throw Failure(message: "Impossible de relancer Fauteuil.") }
-        helper.arguments = [relaunchFlag, String(getpid()), String(serverPID ?? 0)]
+        helper.arguments = [relaunchFlag, String(getpid()), String(serverPID ?? 0), app.standardizedFileURL.path]
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice
         try helper.run()
@@ -137,13 +167,15 @@ enum AppDeployment {
     static func handleRelaunch() -> Bool {
         let args = CommandLine.arguments
         guard args.count > 1, args[1] == relaunchFlag else { return false }
-        guard args.count == 4, let previous = Int32(args[2]), let server = Int32(args[3]),
+        guard args.count == 4 || args.count == 5, let previous = Int32(args[2]), let server = Int32(args[3]),
               previous > 1, server == 0 || server > 1 else { return true }
+        let destination = args.count == 5 ? URL(fileURLWithPath: args[4], isDirectory: true) : Bundle.main.bundleURL
+        guard isInstalled(destination), installedIdentity(destination) != nil else { return true }
         let deadline = ProcessInfo.processInfo.systemUptime + 20
         while ProcessInfo.processInfo.systemUptime < deadline {
             if kill(previous, 0) != 0 && errno == ESRCH,
                server == 0 || (kill(server, 0) != 0 && errno == ESRCH) {
-                try? run("/usr/bin/open", ["-n", "-a", Bundle.main.bundleURL.path], failure: "Impossible de relancer Fauteuil.")
+                try? run("/usr/bin/open", launchArguments(for: destination), failure: "Impossible de relancer Fauteuil.")
                 break
             }
             Thread.sleep(forTimeInterval: 0.1)

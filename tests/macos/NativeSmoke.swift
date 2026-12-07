@@ -1,5 +1,6 @@
 import AppKit
 import AVKit
+import ScreenCaptureKit
 import SwiftUI
 
 @main
@@ -15,9 +16,11 @@ struct NativeSmoke {
                 try testSeasonalIconRotation()
                 try testCinemaCopy()
                 try testReleaseMetadata()
+                try testInstallationPrompt()
                 try testRankedProgramme()
                 try testShelfPaging()
                 try testOrangeTVNavigation()
+                try testOrangeCaptureDiagnostics()
                 try await testPlayerControls()
                 try await run()
                 print("PASS: native catalogue, opening clip, AVKit startup recovery, keyboard controls, return and saved position")
@@ -49,6 +52,51 @@ struct NativeSmoke {
         try require(FauteuilRelease.checksum(named: asset, in: entry) == digest &&
                     FauteuilRelease.checksum(named: asset, in: entry + "\n" + entry) == nil,
                     "L’empreinte retenue doit correspondre à une seule entrée du manifeste.")
+    }
+
+    private static func testInstallationPrompt() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("fauteuil-install-prompt-" + UUID().uuidString)
+        let suite = "fauteuil.install-prompt-test." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? files.removeItem(at: root)
+        }
+        let applications = root.appendingPathComponent("Applications", isDirectory: true)
+        let source = root.appendingPathComponent("Downloads/Fauteuil.app", isDirectory: true)
+        let installed = applications.appendingPathComponent("Fauteuil.app", isDirectory: true)
+
+        func writeBundle(_ url: URL, build: String) throws {
+            let contents = url.appendingPathComponent("Contents", isDirectory: true)
+            try files.createDirectory(at: contents, withIntermediateDirectories: true)
+            let data = try PropertyListSerialization.data(fromPropertyList: [
+                "CFBundleIdentifier": AppDeployment.identifier,
+                "CFBundleShortVersionString": "1.5.31",
+                "CFBundleVersion": build,
+            ], format: .xml, options: 0)
+            try data.write(to: contents.appendingPathComponent("Info.plist"))
+        }
+
+        func offers(_ url: URL, manual: Bool = false, arguments: [String] = ["Fauteuil"]) -> Bool {
+            AppDeployment.canOfferInstallation(for: url, manual: manual, arguments: arguments,
+                                              in: [applications], defaults: defaults)
+        }
+
+        try writeBundle(source, build: "67")
+        try writeBundle(installed, build: "67")
+        try require(offers(source) && !offers(installed),
+                    "La proposition d’installation doit concerner uniquement la copie téléchargée.")
+        let launch = AppDeployment.launchArguments(for: installed)
+        try require(launch.first == "-n" && launch[1] == installed.path && launch[2] == "--args",
+                    "La relance doit ouvrir le chemin installé et transmettre son marqueur.")
+        try require(!offers(source, arguments: ["Fauteuil", "-psn_0_1", launch[3]]),
+                    "Une relance après installation ne doit jamais rouvrir l’assistant.")
+        AppDeployment.deferInstallation(of: source, defaults: defaults)
+        try require(!offers(source) && offers(source, manual: true),
+                    "Plus tard doit mémoriser le choix tout en laissant la commande du menu disponible.")
+        try writeBundle(source, build: "68")
+        try require(offers(source), "Un nouveau build peut à nouveau proposer l’installation.")
     }
 
     private static func testShelfPaging() throws {
@@ -161,6 +209,21 @@ struct NativeSmoke {
         let charts = RankedProgramme(subscriptions: [sample[2]], trends: Array(sample.prefix(2)))
         try require(!charts.fromSubscriptions && charts.videos.map(\.id) == ["a", "b"],
                     "Les tendances doivent conserver l’ordre publié par YouTube.")
+    }
+
+    private static func testOrangeCaptureDiagnostics() throws {
+        if #available(macOS 15, *) {
+            let capture = OrangeCapture()
+            capture.start(window: nil, background: true)
+            try require(capture.phase == .idle && capture.notice?.contains("fenêtre") == true,
+                        "Une fenêtre indisponible doit donner une explication sans démarrer la capture.")
+        }
+        let refused = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userDeclined.rawValue)
+        let audio = NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.failedToStartAudioCapture.rawValue)
+        try require(OrangeCapture.captureMessage(for: refused).contains("Confidentialité et sécurité"),
+                    "Un refus de capture doit indiquer où vérifier l’autorisation.")
+        try require(OrangeCapture.captureMessage(for: audio).contains("son de Fauteuil"),
+                    "Une erreur de capture audio doit être distinguée d’une erreur de fenêtre.")
     }
 
     private static func testOrangeTVNavigation() throws {

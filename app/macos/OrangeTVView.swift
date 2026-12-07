@@ -76,11 +76,12 @@ struct OrangeTVView: View {
         .onChange(of: section) { capture.stop(); browser.open($0) }
         .onChange(of: browser.loading) { if $0 { capture.stop() } }
         .onChange(of: browser.failure) { if $0 != nil { capture.stop() } }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { event in
-            guard let window = event.object as? NSWindow, window === browser.webView.window,
-                  !window.occlusionState.contains(.visible) else { return }
-            // WebKit can stop drawing the video once no part of the window remains visible.
-            capture.stop(notice: "Capture arrêtée car la fenêtre était masquée.")
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didMiniaturizeNotification)) { event in
+            guard let window = event.object as? NSWindow, window === browser.webView.window else { return }
+            capture.stop(notice: "Capture arrêtée lors de la réduction de la fenêtre.")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didHideNotification)) { _ in
+            capture.stop(notice: "Capture arrêtée car Fauteuil a été masqué.")
         }
         .onDisappear { capture.stop(); browser.suspend() }
         .alert("Impossible d’ouvrir le navigateur", isPresented: $browserLaunchFailed) {
@@ -90,22 +91,23 @@ struct OrangeTVView: View {
 
     @ViewBuilder private var captureButton: some View {
         if #available(macOS 15, *) {
-            let active = capture.phase != .idle
-            let title = active ? "Arrêter" : "Enregistrer"
-            let icon = active ? "stop.circle.fill" : "record.circle"
-            Button {
-                if active { capture.stop() }
-                else { capture.start(window: browser.webView.window) }
-            } label: {
-                ViewThatFits(in: .horizontal) {
-                    Label(title, systemImage: icon).fixedSize()
-                    Image(systemName: icon).font(.system(size: 17))
+            if capture.phase == .idle {
+                Menu {
+                    Button("Enregistrer") { capture.start(window: browser.webView.window) }
+                    Button("Enregistrer en arrière-plan, son du Mac coupé") {
+                        capture.start(window: browser.webView.window, background: true)
+                    }
+                } label: {
+                    Label("Enregistrer", systemImage: "record.circle")
                 }
-                .foregroundStyle(active ? Color.red : season.palette.ribbon)
+                .help("Enregistrer la fenêtre Orange et sa piste audio")
+                .disabled(browser.loading || browser.failure != nil || browser.webView.url?.host != "tv.orange.fr")
+            } else {
+                Button("Arrêter", systemImage: "stop.circle.fill") { capture.stop() }
+                    .foregroundStyle(.red)
+                    .help("Arrêter et enregistrer le MP4")
+                    .disabled(capture.phase == .finishing)
             }
-            .accessibilityLabel(title).help(active ? "Arrêter et enregistrer le MP4" : "Enregistrer la fenêtre et son audio")
-            .disabled(capture.phase == .finishing || (!active && (browser.loading || browser.failure != nil
-                       || browser.webView.url?.host != "tv.orange.fr")))
         } else {
             Image(systemName: "record.circle").foregroundStyle(.secondary)
                 .help("La capture nécessite macOS 15 ou ultérieur.")
@@ -122,12 +124,15 @@ struct OrangeTVView: View {
                     Spacer(minLength: 0)
                 case .recording:
                     Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(Color.red)
-                    Text("Capture en cours")
+                    Text(capture.background ? "Capture en arrière-plan" : "Capture en cours")
                     if let start = capture.startedAt { Text(start, style: .timer).monospacedDigit() }
                     Spacer(minLength: 4)
-                    Text("Garde une partie de la fenêtre visible.").foregroundStyle(.secondary)
+                    if capture.background {
+                        Text("Sortie audio coupée").foregroundStyle(.secondary)
+                    }
                 case .idle:
                     Text(capture.notice ?? "Capture enregistrée")
+                        .fixedSize(horizontal: false, vertical: true)
                     if let file = capture.savedFile {
                         Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                     }
@@ -190,7 +195,7 @@ final class OrangeTVBrowser: NSObject, ObservableObject, WKNavigationDelegate, W
 
     private var backObservation: NSKeyValueObservation?
     private var pageDeadline: Task<Void, Never>?
-    private var playbackDeadline: Task<Void, Never>?
+    private var playbackErrorCheck: Task<Void, Never>?
     private weak var activeNavigation: WKNavigation?
     private var isActive = false
     private var playbackFailed = false
@@ -329,26 +334,33 @@ final class OrangeTVBrowser: NSObject, ObservableObject, WKNavigationDelegate, W
     fileprivate func playbackChanged(_ event: OrangePlaybackObserver.Event) {
         guard isActive else { return }
         switch event {
-        case .waiting:
-            guard playbackDeadline == nil else { return }
-            playbackDeadline = Task { [weak self] in
-                do { try await Task.sleep(for: .seconds(16)) } catch { return }
-                self?.showFailure("La lecture Orange TV n’a pas démarré.", duringPlayback: true)
+        case .playing:
+            playbackErrorCheck?.cancel()
+            playbackErrorCheck = nil
+            if playbackFailed {
+                playbackFailed = false
+                failure = nil
             }
-        case .playing, .stopped:
-            playbackDeadline?.cancel()
-            playbackDeadline = nil
-            if event == .playing && !loading { failure = nil }
         case .failed:
-            showFailure("Orange TV n’a pas pu lire cette vidéo.", duringPlayback: true)
+            guard !loading else { return }
+            playbackErrorCheck?.cancel()
+            playbackErrorCheck = Task { [weak self] in
+                guard let self else { return }
+                let state = await webView.requestMediaPlaybackState()
+                guard !Task.isCancelled, isActive, !loading else { return }
+                playbackErrorCheck = nil
+                if state != .playing {
+                    showFailure("Orange TV n’a pas pu lire cette vidéo.", duringPlayback: true)
+                }
+            }
         }
     }
 
     private func cancelDeadlines() {
         pageDeadline?.cancel()
         pageDeadline = nil
-        playbackDeadline?.cancel()
-        playbackDeadline = nil
+        playbackErrorCheck?.cancel()
+        playbackErrorCheck = nil
     }
 
     private func showFailure(_ message: String = "La page Orange TV n’a pas pu être chargée.", duringPlayback: Bool = false) {
@@ -361,7 +373,7 @@ final class OrangeTVBrowser: NSObject, ObservableObject, WKNavigationDelegate, W
 
 @MainActor
 private final class OrangePlaybackObserver: NSObject, WKScriptMessageHandler {
-    enum Event: String { case waiting, playing, stopped, failed }
+    enum Event: String { case playing, failed }
 
     weak var browser: OrangeTVBrowser?
 
@@ -377,15 +389,28 @@ private final class OrangePlaybackObserver: NSObject, WKScriptMessageHandler {
     static let script = """
     if (location.hostname === 'tv.orange.fr') {
         let activeVideo;
-        const states = {play: 'waiting', waiting: 'waiting', stalled: 'waiting', playing: 'playing',
-                        pause: 'stopped', ended: 'stopped', error: 'failed'};
-        for (const [type, state] of Object.entries(states)) {
-            document.addEventListener(type, event => {
-                if (!(event.target instanceof HTMLVideoElement)) return;
-                if (type === 'play') activeVideo = event.target;
-                if (event.target !== activeVideo) return;
-                webkit.messageHandlers.orangePlayback.postMessage(state);
-                if (state === 'stopped' || state === 'failed') activeVideo = undefined;
+        let reported;
+        const report = state => {
+            if (state === reported) return;
+            reported = state;
+            webkit.messageHandlers.orangePlayback.postMessage(state);
+        };
+        for (const type of ['play', 'playing', 'timeupdate', 'pause', 'ended', 'error']) {
+            document.addEventListener(type, ({target}) => {
+                if (!(target instanceof HTMLVideoElement)) return;
+                if (type === 'play') {
+                    activeVideo = target;
+                    reported = undefined;
+                }
+                if (target !== activeVideo) return;
+                if (type === 'playing' || (type === 'timeupdate' && !target.paused &&
+                    !target.seeking && target.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)) {
+                    report('playing');
+                } else if (type === 'error' && target.error?.code !== MediaError.MEDIA_ERR_ABORTED) {
+                    report('failed');
+                } else if ((type === 'pause' || type === 'ended') && reported !== 'failed') {
+                    activeVideo = undefined;
+                }
             }, true);
         }
     }

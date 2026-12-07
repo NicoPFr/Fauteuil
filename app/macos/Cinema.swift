@@ -270,6 +270,9 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         }
         let app = section("Fauteuil")
         add(app, "À propos de Fauteuil", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", target: NSApp)
+        if AppDeployment.bundled, AppDeployment.canOfferInstallation(for: Bundle.main.bundleURL, manual: true) {
+            add(app, "Installer dans Applications…", #selector(installFromMenu), "", target: self)
+        }
         add(app, "Rechercher des mises à jour…", #selector(checkForUpdatesFromMenu), "", target: self)
         app.addItem(.separator())
         add(app, "Quitter Fauteuil", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
@@ -290,6 +293,11 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         fullscreen.target = self
         view.addItem(fullscreen)
         NSApp.mainMenu = main
+    }
+
+    @objc private func installFromMenu() {
+        guard let window, !terminationPending, model.orangeCapture.phase == .idle else { return }
+        Task { _ = await updates.offerInstallation(in: window, manual: true, relaunch: restart) }
     }
 
     @objc private func checkForUpdatesFromMenu() {
