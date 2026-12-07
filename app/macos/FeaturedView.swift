@@ -7,6 +7,7 @@ struct FeaturedView: View {
     let windowHeight: CGFloat
     let openDetails: (Video) -> Void
     @State private var selected: String?
+    @State private var hoveredFrame: String?
     @Namespace private var filmstrip
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.cinemaSeason) private var season
@@ -50,8 +51,7 @@ struct FeaturedView: View {
             HStack(spacing: 9) {
                 ProjectionPlayButton(title: video.viewingState == .inProgress ? "Reprendre" : "Lire") { model.play(video) }
                     .disabled(model.preparing)
-                Button("Voir la fiche") { openDetails(video) }
-                    .buttonStyle(CinemaButtonStyle(prominent: false))
+                ProgrammeLink(title: "Voir la fiche") { openDetails(video) }
             }
             .padding(.top, 5)
         }
@@ -59,36 +59,50 @@ struct FeaturedView: View {
     }
 
     private func chooser(active id: String) -> some View {
-        HStack(spacing: 7) {
+        let captionWidth = wide ? min(width * 0.53, 635) - 56 : width - 30
+        let filmWidth = min(98, max(50, (captionWidth - 14) / CGFloat(videos.count)))
+        return HStack(spacing: 0) {
             ForEach(videos) { video in
+                let active = video.id == id
+                let lit = active || hoveredFrame == video.id
                 Button {
                     withAnimation(reduceMotion ? nil : .timingCurve(0.23, 0.68, 0.24, 1, duration: 0.52)) { selected = video.id }
                 } label: {
-                    VStack(spacing: 3) {
+                    VStack(spacing: 2) {
+                        FilmPerforations(light: season.palette.ribbon.opacity(lit ? 0.71 : 0.27))
                         Cover(api: model.api, path: video.thumbnail)
-                            .frame(width: wide ? 74 : 62, height: wide ? 41 : 35)
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                            .opacity(video.id == id ? 1 : 0.66)
-                            .overlay {
-                                RoundedRectangle(cornerRadius: 5).strokeBorder(.white.opacity(0.14))
-                            }
-                        Color.clear.frame(width: wide ? 74 : 62, height: 3)
-                            .overlay {
-                                if video.id == id {
-                                    Capsule().fill(season.palette.ribbon)
-                                        .shadow(color: season.palette.metal, radius: 5)
-                                        .matchedGeometryEffect(id: "projection-light", in: filmstrip)
-                                }
-                            }
+                            .frame(height: (filmWidth - 8) * 9 / 16)
+                            .clipShape(RoundedRectangle(cornerRadius: 2))
+                            .saturation(lit ? 1 : 0.66)
+                            .opacity(lit ? 1 : 0.60)
+                        FilmPerforations(light: season.palette.ribbon.opacity(lit ? 0.71 : 0.27))
+                    }
+                    .padding(4).frame(width: filmWidth)
+                    .background(lit ? season.palette.cloth : .black.opacity(0.42))
+                    .overlay {
+                        if active {
+                            RoundedRectangle(cornerRadius: 3).strokeBorder(season.palette.ribbon.opacity(0.84))
+                                .shadow(color: season.palette.metal.opacity(0.83), radius: 5)
+                                .matchedGeometryEffect(id: "projection-light", in: filmstrip)
+                                .allowsHitTesting(false)
+                        }
                     }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .help(video.title)
                 .accessibilityLabel("Mettre en avant « \(video.title) »")
-                .accessibilityAddTraits(video.id == id ? .isSelected : [])
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .onHover { inside in
+                    if inside { hoveredFrame = video.id }
+                    else if hoveredFrame == video.id { hoveredFrame = nil }
+                }
             }
         }
+        .padding(3)
+        .background(.black.opacity(0.54), in: RoundedRectangle(cornerRadius: 6))
+        .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(season.palette.metal.opacity(0.26)).allowsHitTesting(false) }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.21), value: hoveredFrame)
     }
 }
 

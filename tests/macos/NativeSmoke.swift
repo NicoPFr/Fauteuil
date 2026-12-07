@@ -12,10 +12,13 @@ struct NativeSmoke {
             do {
                 try testSeasonCalendar()
                 try testSeasonalIcons()
+                try testSeasonalIconRotation()
                 try testCinemaCopy()
+                try testReleaseMetadata()
                 try testRankedProgramme()
+                try testShelfPaging()
                 try testOrangeTVNavigation()
-                try await testWindowedControls()
+                try await testPlayerControls()
                 try await run()
                 print("PASS: native catalogue, opening clip, AVKit startup recovery, keyboard controls, return and saved position")
                 exit(0)
@@ -29,6 +32,36 @@ struct NativeSmoke {
 
     private static func require(_ condition: @autoclosure () -> Bool, _ reason: String) throws {
         if !condition() { throw CatalogueAPI.Failure(text: reason) }
+    }
+
+    private static func testReleaseMetadata() throws {
+        let stable = URL(string: "https://github.com/NicoPFr/Fauteuil/releases/tag/v1.5.29")!
+        let beta = URL(string: "https://github.com/NicoPFr/Fauteuil/releases/tag/v1.5.30-beta")!
+        let other = URL(string: "https://github.com/Autre/Fauteuil/releases/tag/v1.5.29")!
+        try require(FauteuilRelease(redirect: stable)?.tag == "v1.5.29" &&
+                    FauteuilRelease(redirect: beta) == nil && FauteuilRelease(redirect: other) == nil,
+                    "Seule une release stable du dépôt Fauteuil peut servir de mise à jour.")
+        try require(FauteuilVersion("1.5.10")! > FauteuilVersion("1.5.9")!,
+                    "La comparaison des versions doit traiter les composants comme des nombres.")
+        let digest = String(repeating: "a", count: 64)
+        let asset = "Fauteuil-macOS-Intel.zip"
+        let entry = "\(digest)  \(asset)"
+        try require(FauteuilRelease.checksum(named: asset, in: entry) == digest &&
+                    FauteuilRelease.checksum(named: asset, in: entry + "\n" + entry) == nil,
+                    "L’empreinte retenue doit correspondre à une seule entrée du manifeste.")
+    }
+
+    private static func testShelfPaging() throws {
+        let shelf = ShelfPaging(count: 10, cardWidth: 208, viewport: 640)
+        try require(shelf.page(from: 0, forward: true) == 2 && shelf.page(from: 440, forward: false) == 0,
+                    "Une page doit avancer jusqu’à la première vignette coupée et revenir au début.")
+        try require(shelf.page(from: 315, forward: true) == 4 && shelf.page(from: 315, forward: false) == 0,
+                    "Les deux flèches doivent tenir compte d’un défilement partiel au trackpad.")
+        try require(shelf.encompasses(9, at: shelf.end) && !shelf.encompasses(9, at: shelf.end - 64),
+                    "Le défilement final doit rendre la dernière vignette entièrement visible.")
+        let resized = ShelfPaging(count: 10, cardWidth: 208, viewport: 930)
+        try require(resized.page(from: 0, forward: true) == 4 && resized.clamp(shelf.end) == resized.end,
+                    "Le nombre de vignettes par page et la butée doivent suivre la largeur de la rangée.")
     }
 
     private static func testSeasonCalendar() throws {
@@ -72,6 +105,35 @@ struct NativeSmoke {
             images.insert(data as Data)
         }
         try require(images.count == CinemaSeason.allCases.count, "Chaque saison doit fournir une illustration distincte.")
+    }
+
+    private static func testSeasonalIconRotation() throws {
+        let atmosphere = CinemaAtmosphere()
+        let iso = ISO8601DateFormatter()
+        let paris = TimeZone(identifier: "Europe/Paris")!
+        let transitions: [(String, CinemaSeason)] = [
+            ("2026-11-30T22:59:00Z", .automne),
+            ("2026-11-30T23:00:00Z", .noel),
+            ("2026-12-26T23:00:00Z", .reveillon),
+            ("2027-01-03T23:00:00Z", .hiver),
+        ]
+        let previousIcon = NSApp.applicationIconImage
+        defer { NSApp.applicationIconImage = previousIcon }
+        var dockImages: [CinemaSeason: Data] = [:]
+        // AppKit resamples application icons, so compare the Dock representations.
+        for (_, season) in transitions {
+            NSApp.applicationIconImage = SeasonalAppIcon.image(for: season)
+            dockImages[season] = NSApp.applicationIconImage?.tiffRepresentation
+        }
+        for (index, transition) in transitions.enumerated() {
+            let (time, season) = transition
+            atmosphere.advanceCalendar(forceIcon: index == 0, at: iso.date(from: time)!, timeZone: paris)
+            guard let expected = dockImages[season] else {
+                throw CatalogueAPI.Failure(text: "Illustration du Dock introuvable.")
+            }
+            try require(atmosphere.season == season && NSApp.applicationIconImage?.tiffRepresentation == expected,
+                        "L’icône du Dock doit suivre la date locale à chaque changement de thème.")
+        }
     }
 
     private static func testCinemaCopy() throws {
@@ -182,8 +244,62 @@ struct NativeSmoke {
         window.orderOut(nil)
     }
 
-    private static func testWindowedControls() async throws {
-        let visibility = WindowedControlsVisibility(idleDelay: .milliseconds(150))
+    private final class DisplacedStartupFrames: AVPlayerItemVideoOutput, @unchecked Sendable {
+        override func copyPixelBuffer(forItemTime itemTime: CMTime,
+                                      itemTimeForDisplay: UnsafeMutablePointer<CMTime>?) -> CVPixelBuffer? {
+            let buffer = super.copyPixelBuffer(forItemTime: itemTime, itemTimeForDisplay: itemTimeForDisplay)
+            if buffer != nil, let time = itemTimeForDisplay {
+                time.pointee = CMTimeAdd(time.pointee, CMTime(seconds: 40, preferredTimescale: 600))
+            }
+            return buffer
+        }
+    }
+
+    private static func testStreamContinuity(_ api: CatalogueAPI) async throws {
+        let id = "abcdefghijk"
+        let video = try JSONDecoder().decode(Video.self, from: Data("{\"id\":\"\(id)\",\"title\":\"Vidéo HLS\"}".utf8))
+        let source = PlaybackSource(id: id, path: "/unavailable/fixture.mp4",
+                                    mediaUrl: "/api/stream/0123456789abcdef/index.m3u8", duration: 25, progressive: true)
+        let preferences = PlaybackPreferences(autoplay: false, speed: 1)
+        let frame = NSRect(x: 0, y: 0, width: 400, height: 225)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
+        let wrongStart = Playback(api: api) { DisplacedStartupFrames(pixelBufferAttributes: nil) }
+        window.contentView = VideoSurface(player: wrongStart.player)
+        wrongStart.setVolume(0)
+        wrongStart.open(video, source: source, start: 0, playlist: nil, preferences: preferences)
+        try await until("Une première image décalée doit provoquer une reprise depuis le début du MP4.") {
+            wrongStart.hasStarted && (wrongStart.player.currentItem?.asset as? AVURLAsset)?.url.path == "/api/media"
+        }
+        try require(wrongStart.player.currentTime().seconds < 1.5, "Le lecteur a commencé après le début du MP4.")
+        await wrongStart.close()
+
+        let playback = Playback(api: api, stallDelay: .milliseconds(1300))
+        window.contentView = VideoSurface(player: playback.player)
+        playback.setVolume(0)
+        playback.open(video, source: source, start: 19, playlist: nil, preferences: preferences)
+        try await until("Le flux doit démarrer au point de reprise demandé.") {
+            playback.hasStarted && playback.position >= 19
+        }
+        let original = playback.player.currentItem
+        try require((original?.asset as? AVURLAsset)?.url.path.hasSuffix(".m3u8") == true, "La source HLS de test n’a pas démarré.")
+        playback.setPlaying(false)
+        try await Task.sleep(for: .seconds(2))
+        try require(playback.player.currentItem === original, "Une pause volontaire déclenche une récupération.")
+        playback.setPlaying(true)
+        // Stop AVPlayer without changing the app's playback intent, as happens during a silent stall.
+        playback.player.pause()
+        let stoppedAt = playback.player.currentTime().seconds
+        try await until("Le lecteur doit basculer vers le MP4 et repartir après un gel sans erreur.") {
+            playback.playing && playback.position > stoppedAt + 0.3
+                && (playback.player.currentItem?.asset as? AVURLAsset)?.url.path == "/api/media"
+        }
+        try require(playback.error == nil, "La reprise du flux affiche une erreur.")
+        await playback.close()
+        window.orderOut(nil)
+    }
+
+    private static func testPlayerControls() async throws {
+        let visibility = PlayerControlsVisibility(idleDelay: .milliseconds(150))
         let overControls = CGPoint(x: 220, y: 318)
         visibility.reveal()
         visibility.pointerMoved(to: overControls)
@@ -271,12 +387,33 @@ struct NativeSmoke {
         try require(model.resume.count == 1, "Les copies offline ne doivent pas dupliquer une reprise.")
     }
 
+    private static func testLocalPlaybackFallback(_ api: CatalogueAPI, video: Video) async throws {
+        let valid: PlaybackSource = try await api.post("api/play", body: ["id": video.id])
+        let missing = URL(fileURLWithPath: valid.path).deletingLastPathComponent()
+            .appendingPathComponent("unavailable-\(UUID().uuidString).mp4").path
+        let data = try JSONSerialization.data(withJSONObject: ["id": "local:" + missing, "title": "Vidéo locale", "local": true])
+        let inaccessible = try JSONDecoder().decode(Video.self, from: data)
+        let source = PlaybackSource(id: nil, path: missing, mediaUrl: valid.mediaUrl,
+                                    duration: valid.duration, progressive: false)
+        let playback = Playback(api: api)
+        playback.setVolume(0)
+        playback.open(inaccessible, source: source, start: 5, playlist: nil,
+                      preferences: PlaybackPreferences(autoplay: false, speed: 1))
+        try await until("La source HTTP de secours ne démarre pas après l’échec de la lecture locale.") {
+            playback.hasStarted || playback.error != nil
+        }
+        try require(playback.error == nil && (playback.player.currentItem?.asset as? AVURLAsset)?.url.scheme == "http",
+                    "Le lecteur doit basculer une seule fois vers la source HTTP de secours.")
+        await playback.close()
+    }
+
     private static func run() async throws {
         let args = CommandLine.arguments
         let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
         let health: APIReply = try await api.get("api/health")
         try require(health.ok == true, "Le lancement natif n’atteint pas le service local.")
         try await testAutomaticStartupRecovery(api)
+        try await testStreamContinuity(api)
         let (_, root) = try await api.session.data(from: api.origin)
         try require((root as? HTTPURLResponse)?.statusCode == 404, "La version native sert une interface web.")
         let model = CatalogueModel(api: api)
@@ -296,9 +433,9 @@ struct NativeSmoke {
         await model.reload()
         try verifySubscriptionCatalogue()
         try verifyViewingStatePropagation()
-        try require(model.library.count == 3, "La bibliothèque de test doit contenir les trois vidéos.")
+        try require(model.library.count == 4, "La bibliothèque de test doit contenir trois fichiers et une copie de secours.")
         try require(model.featuredVideos.count == 3, "Les vidéos doivent pouvoir être mises à l’affiche.")
-        let local = model.library.filter(LibraryScope.downloaded.includes)
+        let local = model.library.filter { $0.local == true }
         try require(local.count == 3, "La bibliothèque doit retrouver les trois vidéos locales.")
         try require(LibraryOrder.title.sort(local).first?.title == "Épisode 01", "Le tri doit suivre l’ordre des épisodes.")
         try require(local.filter { $0.matchesLibraryFilter("serie + demo") }.count == 2,
@@ -306,6 +443,7 @@ struct NativeSmoke {
         guard let video = model.library.first(where: { $0.id.hasSuffix("/Épisode 1.mp4") }) else {
             throw CatalogueAPI.Failure(text: "Premier épisode introuvable.")
         }
+        try await testLocalPlaybackFallback(api, video: video)
         model.open(video)
         guard let linkedSeries = model.seriesGroup(for: video) else {
             throw CatalogueAPI.Failure(text: "La fiche ne peut pas retrouver sa série.")
@@ -348,7 +486,7 @@ struct NativeSmoke {
         try await until("La fiche n’a pas été rechargée après la recherche.") { !model.loadingDetails }
         model.play(video, from: 7)
         try require(model.playerVideo?.id == video.id && model.openingVideo?.id == video.id,
-                    "Le clic doit ouvrir le lecteur avant que la source HTTP soit disponible.")
+                    "Le clic doit ouvrir le lecteur avant que la source soit disponible.")
         func introPlayer() -> AVPlayer? {
             window.layoutIfNeeded()
             return videoSurface(in: view) { $0.videoLayer.player !== model.playback.player }?.videoLayer.player
@@ -361,11 +499,13 @@ struct NativeSmoke {
         try await until("Le générique doit s’arrêter à sa dernière image si l’attente se prolonge.") {
             intro.currentTime().seconds > 2.3 && intro.rate == 0
         }
-        try await until("AVKit n’a pas lu le fichier HTTP local à la position demandée.") {
+        try await until("AVKit n’a pas lu le fichier local à la position demandée.") {
             model.playback.player.currentTime().seconds > 7.1 || model.failure != nil || model.playback.error != nil
         }
         try require(model.failure == nil && model.playback.error == nil && model.playing?.id == video.id,
                     model.failure ?? model.playback.error ?? "La vidéo n’est pas ouverte.")
+        try require((model.playback.player.currentItem?.asset as? AVURLAsset)?.url.isFileURL == true,
+                    "Le lecteur doit ouvrir la vidéo locale directement depuis le disque.")
         try require(model.openingVideo == nil && model.playback.hasStarted,
                     "Le générique doit disparaître au début de la lecture.")
         try await until("Le générique doit libérer son lecteur après le démarrage du film.") {

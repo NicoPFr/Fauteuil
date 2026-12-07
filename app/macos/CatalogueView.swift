@@ -49,7 +49,7 @@ struct CatalogueView: View {
                                 .zIndex(1)
                             ZStack(alignment: .topTrailing) {
                                 if model.destination == .orangeTV && model.detail == nil && model.collection == nil && model.searchTerm == nil {
-                                    OrangeTVView()
+                                    OrangeTVView(capture: model.orangeCapture)
                                 } else {
                                     catalogueScroll(width: width, height: geometry.size.height)
                                 }
@@ -400,8 +400,11 @@ struct CatalogueView: View {
                     let b = second.videos.contains { $0.started || $0.offline }
                     return a == b ? first.title.localizedStandardCompare(second.title) == .orderedAscending : a
                 }
-                Shelf(title: "Tes séries", items: groups, cardWidth: 208, browse: { go(.series) }) { group in
-                    seriesCard(group, anchor: "rail:Tes séries")
+                Shelf(title: "Tes séries", items: groups, cardWidth: 208, activate: { group in
+                    returnAnchors[browseKey] = "rail:Tes séries"
+                    model.showSeries(group.title, videos: group.videos, id: group.id)
+                }, browse: { go(.series) }) { group, action in
+                    CoverButton(api: model.api, title: group.title, subtitle: group.subtitle, path: group.cover, action: action)
                 }.id("rail:Tes séries")
             }
             rail("Mes abonnements", videos: model.subscriptions)
@@ -410,7 +413,9 @@ struct CatalogueView: View {
             followedShelf(model.followed)
             rail("Ajouts récents", videos: model.recent)
             if !model.playlists.isEmpty {
-                Shelf(title: "Playlists", items: model.playlists, cardWidth: 208) { playlist in playlistCard(playlist) }
+                Shelf(title: "Playlists", items: model.playlists, cardWidth: 208, activate: { model.showPlaylist($0.id) }) {
+                    playlist, action in playlistCard(playlist, action: action)
+                }
                     .id("rail:Playlists")
             }
         }
@@ -440,7 +445,7 @@ struct CatalogueView: View {
         case .library:
             LibraryBrowser(videos: model.unique(model.recent + model.library),
                            importFiles: { model.importFiles?() }, filter: $libraryFilter, category: $libraryCategory) { video in
-                card(video, resume: false, anchor: "video:" + video.id).id("video:" + video.id)
+                card(video) { openCard(video, anchor: "video:" + video.id) }.id("video:" + video.id)
             }
         case .films:
             filmsDestination
@@ -449,19 +454,19 @@ struct CatalogueView: View {
     }
 
     private func followedShelf(_ entries: [FollowedSeries]) -> some View {
-        Shelf(title: "Séries suivies", items: entries, cardWidth: 208) { entry in
-            followedCard(entry)
+        Shelf(title: "Séries suivies", items: entries, cardWidth: 208, activate: { entry in
+            returnAnchors[browseKey] = "rail:Séries suivies"
+            model.showFollowedSeries(entry)
+        }) { entry, action in
+            followedCard(entry, action: action)
         }.id("rail:Séries suivies")
     }
 
-    private func followedCard(_ entry: FollowedSeries) -> some View {
+    private func followedCard(_ entry: FollowedSeries, action: @escaping () -> Void) -> some View {
         let group = entry.video.flatMap { model.seriesGroup(for: $0) }
         let subtitle = group?.subtitle ?? (entry.episode.flatMap { $0 > 0 ? "Épisode \($0)" : nil } ?? entry.channel)
         return CoverButton(api: model.api, title: entry.title, subtitle: subtitle,
-                           path: group?.cover ?? entry.video?.thumbnail) {
-            returnAnchors[browseKey] = "rail:Séries suivies"
-            model.showFollowedSeries(entry)
-        }.contextMenu {
+                           path: group?.cover ?? entry.video?.thumbnail, action: action).contextMenu {
             if let latest = entry.video { Button("Fiche du dernier épisode") { model.open(latest) } }
             Button("Ne plus suivre") {
                 Task { await model.command("api/series/unfollow", body: ["id": entry.id]) }
@@ -493,13 +498,6 @@ struct CatalogueView: View {
             Button("Ajouter…", systemImage: "plus") { model.importFiles?() }
         }
         grid(videos.filter { genre.isEmpty || $0.genre == genre })
-    }
-
-    private func seriesCard(_ group: CatalogueGroup, anchor: String) -> some View {
-        CoverButton(api: model.api, title: group.title, subtitle: group.subtitle, path: group.cover) {
-            returnAnchors[browseKey] = anchor
-            model.showSeries(group.title, videos: group.videos, id: group.id)
-        }
     }
 
     private func collectionView(_ collection: CollectionPage, width: CGFloat) -> some View {
@@ -659,18 +657,22 @@ struct CatalogueView: View {
 
     private func grid(_ videos: [Video]) -> some View {
         LazyVGrid(columns: columns, spacing: 17) {
-            ForEach(videos) { video in card(video, resume: false, anchor: "video:" + video.id).id("video:" + video.id) }
+            ForEach(videos) { video in card(video) { openCard(video, anchor: "video:" + video.id) }.id("video:" + video.id) }
         }
     }
 
     private func rail(_ title: String, videos: [Video], resumed: Bool = false) -> some View {
         let anchor = "rail:" + title
-        return Shelf(title: title, items: model.unique(videos), cardWidth: resumed ? 190 : 208) { video in
+        return Shelf(title: title, items: model.unique(videos), cardWidth: resumed ? 190 : 208, activate: { video in
             if resumed {
-                ResumeShelfTile(video: video, api: model.api, play: {
-                    returnAnchors[browseKey] = anchor
-                    model.play(video)
-                }, open: {
+                returnAnchors[browseKey] = anchor
+                model.play(video)
+            } else {
+                openCard(video, anchor: anchor)
+            }
+        }) { video, action in
+            if resumed {
+                ResumeShelfTile(video: video, api: model.api, play: action, open: {
                     returnAnchors[browseKey] = anchor
                     openDetails(video)
                 })
@@ -681,31 +683,31 @@ struct CatalogueView: View {
                     }
                 }
             } else {
-                card(video, resume: false, anchor: anchor)
+                card(video, action: action)
             }
         }.id(anchor)
     }
 
-    private func playlistCard(_ playlist: Playlist) -> some View {
+    private func playlistCard(_ playlist: Playlist, action: (() -> Void)? = nil) -> some View {
         CoverButton(api: model.api, title: playlist.title,
                     subtitle: playlist.total.map { "\($0) vidéos" } ?? playlist.channel ?? "",
-                    path: playlist.thumbnail) {
-            model.showPlaylist(playlist.id)
-        }
+                    path: playlist.thumbnail, action: action ?? { model.showPlaylist(playlist.id) })
     }
 
-    private func card(_ source: Video, resume: Bool, anchor: String) -> some View {
+    private func openCard(_ source: Video, anchor: String) {
+        if model.detail == nil { returnAnchors[browseKey] = anchor }
+        openDetails(model.indexedViewingState(for: source))
+    }
+
+    private func card(_ source: Video, action: @escaping () -> Void) -> some View {
         let video = model.indexedViewingState(for: source)
         let context = video.seriesId != nil
             ? [video.collection, video.seasonNumber.map { "Saison \($0)" }].compactMap { $0 }.joined(separator: " · ")
             : video.channel ?? video.genre ?? ""
         return CoverButton(api: model.api, title: video.title,
-                    subtitle: resume ? video.remainingLabel ?? context : context,
-                    path: video.thumbnail, progress: video.viewingState == .inProgress ? video.progress : nil,
-                    duration: resume ? nil : video.durationLabel, viewingState: video.viewingState) {
-            if model.detail == nil { returnAnchors[browseKey] = anchor }
-            openDetails(video)
-        }
+                    subtitle: context, path: video.thumbnail,
+                    progress: video.viewingState == .inProgress ? video.progress : nil,
+                    duration: video.durationLabel, viewingState: video.viewingState, action: action)
         .onHover { model.anticipatePlayback(video, hovered: $0) }
     }
 

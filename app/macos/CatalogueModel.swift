@@ -62,6 +62,7 @@ final class CatalogueModel: ObservableObject {
     let api: CatalogueAPI
     let playback: Playback
     let episodeAlerts = EpisodeAlertCenter()
+    let orangeCapture = OrangeCapture()
     @Published var destination: Destination = .home
     @Published var query = ""
     @Published var searchTerm: String?
@@ -663,8 +664,19 @@ final class CatalogueModel: ObservableObject {
                     body: ["native": true, "purpose": history ? "history" : "subscriptions"])
                 state = signIn.state
                 try authorization.start(signIn)
-                for _ in 0..<270 {
-                    let status: GoogleStatus = try await api.get("api/google/status", query: ["state": signIn.state])
+                var failedChecks = 0
+                let deadline = Date().addingTimeInterval(270)
+                while Date() < deadline {
+                    let status: GoogleStatus
+                    do {
+                        status = try await api.get("api/google/status", query: ["state": signIn.state], timeout: 5)
+                        failedChecks = 0
+                    } catch {
+                        failedChecks += 1
+                        if failedChecks >= 5 || Task.isCancelled { throw error }
+                        try await Task.sleep(for: .seconds(1))
+                        continue
+                    }
                     if !history { google = status }
                     if status.status == "connected" && status.connected {
                         returnToWindow = true
@@ -673,6 +685,7 @@ final class CatalogueModel: ObservableObject {
                         } else {
                             subscriptionNeedsConsent = false
                             refreshFeed(force: true)
+                            Task { await refreshYouTubeHistory() }
                         }
                         return
                     }

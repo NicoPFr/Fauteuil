@@ -42,8 +42,12 @@ jobs:
           fi
       - name: Package app
         run: ditto -c -k --sequesterRsrc --keepParent build/Fauteuil.app build/Fauteuil-macOS-universal.zip
+      - name: Generate the distribution SBOM
+        run: python3 scripts/generate-sbom.py build/Fauteuil-macOS-universal.zip build/Fauteuil-macOS-universal.cdx.json
       - uses: actions/upload-artifact@v4
         with:
           name: Fauteuil-macOS-universal
-          path: build/Fauteuil-macOS-universal.zip
+          path: |
+            build/Fauteuil-macOS-universal.zip
+            build/Fauteuil-macOS-universal.cdx.json
           retention-days: 7

@@ -27,6 +27,10 @@ ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=s=192x108:r=12 \
   -hls_fmp4_init_filename init_%v.mp4 -hls_segment_filename "$stream/segment_%v_%06d.m4s" \
   -var_stream_map 'v:0,agroup:sound,name:video a:0,agroup:sound,language:jpn,default:yes,name:a0 a:1,agroup:sound,language:fra,default:no,name:a1' \
   -master_pl_name index.m3u8 "$stream/rendition_%v.m3u8"
+# Make the completed copy available to the same recovery route as a real download.
+ffmpeg -nostdin -loglevel error -i "$stream/rendition_video.m3u8" -i "$stream/rendition_a0.m3u8" \
+  -i "$stream/rendition_a1.m3u8" -map 0:v -map 1:a -map 2:a -c copy \
+  -metadata:s:a:0 language=jpn -metadata:s:a:1 language=fra "$stream/../fixture.mp4"
 PYTHONPATH=app python3 - "$scratch/port" <<'PY' &
 import sys
 import time
@@ -34,9 +38,12 @@ from pathlib import Path
 
 from fauteuil import config
 from fauteuil.http.server import GatewayHandler, GatewayServer
+from fauteuil.media.index import playback_source
 from fauteuil.storage.database import connect, initialize
 
 def play(handler, data):
+    if data.get("id") == "abcdefghijk" and data.get("wait_for_file"):
+        return handler.send_json(playback_source(config.DOWNLOAD_ROOT / "0123456789abcdef" / "fixture.mp4", temporary=True))
     # Keep the source pending long enough to exercise the actual opening clip.
     time.sleep({7: 5, 8: 1.5}.get(data.get("start"), 0))
     return handler.start_playback_or_download("/api/play", data)
@@ -64,7 +71,8 @@ cp app/macos/Info.plist "$test_app/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier io.github.nicopfr.fauteuil.native-smoke' "$test_app/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable native-smoke' "$test_app/Info.plist"
 cp branding/ouverture-fauteuil.{jpg,mp4} "$test_app/Resources/"
+ditto branding/seasonal-icons "$test_app/Resources/seasonal-icons"
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
-  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalAppIcon,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView}.swift \
+  app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,AppDeployment,AppUpdates,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalAppIcon,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView,OrangeCapture}.swift \
   tests/macos/NativeSmoke.swift -o "$test_app/MacOS/native-smoke"
 "$test_app/MacOS/native-smoke" "http://127.0.0.1:$(cat "$scratch/port")" "$CINEMA_IMPORT_TOKEN"

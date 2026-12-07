@@ -172,11 +172,11 @@ struct SeriesBrowseView: View {
     }
 
     private func themesShelf(_ themes: [SeriesBrowseCatalogue.Theme]) -> some View {
-        Shelf(title: "Explorer par thème", items: themes, cardWidth: 174, browse: { showTheme(.all) }) { item in
+        Shelf(title: "Explorer par thème", items: themes, cardWidth: 174, activate: { showTheme(.theme($0.title)) },
+              browse: { showTheme(.all) }) { item, action in
             CoverButton(api: model.api, title: item.title,
-                        subtitle: item.entries.count == 1 ? "1 série" : "\(item.entries.count) séries", path: item.cover) {
-                showTheme(.theme(item.title))
-            }
+                        subtitle: item.entries.count == 1 ? "1 série" : "\(item.entries.count) séries",
+                        path: item.cover, action: action)
         }.id("series-themes")
     }
 
@@ -244,24 +244,24 @@ struct SeriesBrowseView: View {
             Text(empty).foregroundStyle(CinemaPalette.quiet)
         } else {
             LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
-                ForEach(entries) { entry in card(entry, anchor: entry.id).id(entry.id) }
+                ForEach(entries) { entry in card(entry) { open(entry, anchor: entry.id) }.id(entry.id) }
             }
         }
     }
 
     private func entryShelf(_ title: String, entries: [SeriesBrowseCatalogue.Entry], browse: (() -> Void)? = nil) -> some View {
         let anchor = "series-shelf:" + title
-        return Shelf(title: title, items: Array(entries.prefix(10)), cardWidth: 197, browse: browse) { entry in
-            card(entry, anchor: anchor)
+        return Shelf(title: title, items: Array(entries.prefix(10)), cardWidth: 197, activate: { open($0, anchor: anchor) },
+                     browse: browse) { entry, action in
+            card(entry, action: action)
         }.id(anchor)
     }
 
-    private func card(_ entry: SeriesBrowseCatalogue.Entry, anchor: String) -> some View {
+    private func card(_ entry: SeriesBrowseCatalogue.Entry, action: @escaping () -> Void) -> some View {
         let count = entry.group.videos.isEmpty ? "En attente d’épisodes" : entry.group.subtitle
         let context = entry.group.isChannel ? count : [entry.group.theme, count].compactMap { $0 }.joined(separator: " · ")
-        return CoverButton(api: model.api, title: entry.group.title, subtitle: context, path: entry.group.cover) {
-            open(entry, anchor: anchor)
-        }.contextMenu {
+        return CoverButton(api: model.api, title: entry.group.title, subtitle: context,
+                           path: entry.group.cover, action: action).contextMenu {
             if let followed = entry.follow {
                 Button("Ne plus suivre") {
                     Task { await model.command("api/series/unfollow", body: ["id": followed.id]) }

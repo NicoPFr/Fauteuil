@@ -28,6 +28,7 @@ private enum OrangeTVBrowserApp: String, CaseIterable, Identifiable {
 }
 
 struct OrangeTVView: View {
+    @ObservedObject var capture: OrangeCapture
     @Environment(\.cinemaSeason) private var season
     @StateObject private var browser = OrangeTVBrowser()
     @State private var section = OrangeTVSection.recordings
@@ -46,6 +47,7 @@ struct OrangeTVView: View {
                 }
                 .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 345)
                 Spacer(minLength: 0)
+                captureButton
                 orangeBrowserButtons
             }
             .padding(.horizontal, 12).padding(.vertical, 9)
@@ -68,12 +70,73 @@ struct OrangeTVView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color.black)
+            captureStatus
         }
         .onAppear { browser.open(section) }
-        .onChange(of: section) { browser.open($0) }
-        .onDisappear { browser.suspend() }
+        .onChange(of: section) { capture.stop(); browser.open($0) }
+        .onChange(of: browser.loading) { if $0 { capture.stop() } }
+        .onChange(of: browser.failure) { if $0 != nil { capture.stop() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { event in
+            guard let window = event.object as? NSWindow, window === browser.webView.window,
+                  !window.occlusionState.contains(.visible) else { return }
+            // WebKit can stop drawing the video once no part of the window remains visible.
+            capture.stop(notice: "Capture arrêtée car la fenêtre était masquée.")
+        }
+        .onDisappear { capture.stop(); browser.suspend() }
         .alert("Impossible d’ouvrir le navigateur", isPresented: $browserLaunchFailed) {
             Button("OK", role: .cancel) {}
+        }
+    }
+
+    @ViewBuilder private var captureButton: some View {
+        if #available(macOS 15, *) {
+            let active = capture.phase != .idle
+            let title = active ? "Arrêter" : "Enregistrer"
+            let icon = active ? "stop.circle.fill" : "record.circle"
+            Button {
+                if active { capture.stop() }
+                else { capture.start(window: browser.webView.window) }
+            } label: {
+                ViewThatFits(in: .horizontal) {
+                    Label(title, systemImage: icon).fixedSize()
+                    Image(systemName: icon).font(.system(size: 17))
+                }
+                .foregroundStyle(active ? Color.red : season.palette.ribbon)
+            }
+            .accessibilityLabel(title).help(active ? "Arrêter et enregistrer le MP4" : "Enregistrer la fenêtre et son audio")
+            .disabled(capture.phase == .finishing || (!active && (browser.loading || browser.failure != nil
+                       || browser.webView.url?.host != "tv.orange.fr")))
+        } else {
+            Image(systemName: "record.circle").foregroundStyle(.secondary)
+                .help("La capture nécessite macOS 15 ou ultérieur.")
+        }
+    }
+
+    @ViewBuilder private var captureStatus: some View {
+        if capture.phase != .idle || capture.notice != nil || capture.savedFile != nil {
+            HStack(spacing: 8) {
+                switch capture.phase {
+                case .starting, .finishing:
+                    ProgressView().controlSize(.small)
+                    Text(capture.phase == .starting ? "Démarrage de la capture" : "Enregistrement du fichier")
+                    Spacer(minLength: 0)
+                case .recording:
+                    Image(systemName: "circle.fill").font(.system(size: 8)).foregroundStyle(Color.red)
+                    Text("Capture en cours")
+                    if let start = capture.startedAt { Text(start, style: .timer).monospacedDigit() }
+                    Spacer(minLength: 4)
+                    Text("Garde une partie de la fenêtre visible.").foregroundStyle(.secondary)
+                case .idle:
+                    Text(capture.notice ?? "Capture enregistrée")
+                    if let file = capture.savedFile {
+                        Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .font(.callout)
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(season.palette.ink)
         }
     }
 

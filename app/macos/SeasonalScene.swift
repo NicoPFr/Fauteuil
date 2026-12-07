@@ -121,14 +121,12 @@ final class CinemaAtmosphere: ObservableObject {
     private var entrancePlayed = false
     private var sound: AVAudioPlayer?
 
-    func advanceCalendar(forceIcon: Bool = false) {
-        let next = CinemaSeason.forDate()
+    func advanceCalendar(forceIcon: Bool = false, at date: Date = .now, timeZone: TimeZone = .current) {
+        let next = CinemaSeason.forDate(date, timeZone: timeZone)
         guard next != season || forceIcon else { return }
-        season = next
-        if let icon = SeasonalAppIcon.image(for: next) {
-            NSApp.applicationIconImage = icon
-            NSApp.dockTile.display()
-        }
+        if next != season { season = next }
+        NSApp.applicationIconImage = SeasonalAppIcon.image(for: next)
+        NSApp.dockTile.display()
     }
 
     func playEntrance() {
@@ -158,6 +156,10 @@ struct CinemaSeasonWindow: View {
             .environment(\.cinemaSeason, atmosphere.season)
             .onReceive(NotificationCenter.default.publisher(for: .NSCalendarDayChanged)) { _ in atmosphere.advanceCalendar() }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in atmosphere.advanceCalendar() }
+            .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in atmosphere.advanceCalendar() }
+            .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)) { _ in
+                atmosphere.advanceCalendar()
+            }
             .onChange(of: model.openingVideo?.id) { if $0 != nil { atmosphere.stopSound() } }
             .onChange(of: entranceSound) { if !$0 { atmosphere.stopSound() } }
     }

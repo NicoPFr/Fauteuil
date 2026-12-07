@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import MediaPlayer
 import SwiftUI
 
 @MainActor
@@ -33,7 +34,7 @@ enum PlayerKeyboard {
 }
 
 @MainActor
-final class WindowedControlsVisibility: ObservableObject {
+final class PlayerControlsVisibility: ObservableObject {
     @Published private(set) var visible = true
 
     private let idleDelay: Duration
@@ -94,6 +95,136 @@ final class WindowedControlsVisibility: ObservableObject {
     }
 }
 
+// Use the system media session so headphone buttons follow the current film.
+@MainActor
+final class PlayerMediaControls {
+    private weak var playback: Playback?
+    private var targets: [(MPRemoteCommand, Any)] = []
+    private var metadata: [String: Any] = [:]
+
+    init(playback: Playback) { self.playback = playback }
+
+    func begin(_ video: Video, position: Double, duration: Double?) {
+        let center = MPRemoteCommandCenter.shared()
+        register(center.playCommand) { $0.setPlaying(true) }
+        register(center.pauseCommand) { $0.setPlaying(false) }
+        register(center.togglePlayPauseCommand) { $0.togglePlayback() }
+        metadata = [MPMediaItemPropertyTitle: video.title,
+                    MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue]
+        if let channel = video.channel, !channel.isEmpty { metadata[MPMediaItemPropertyArtist] = channel }
+        update(position: position, duration: duration, rate: 0)
+    }
+
+    func update(position: Double, duration: Double?, rate: Float) {
+        guard !targets.isEmpty else { return }
+        if position.isFinite { metadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position }
+        if let duration, duration.isFinite, duration > 0 { metadata[MPMediaItemPropertyPlaybackDuration] = duration }
+        metadata[MPNowPlayingInfoPropertyPlaybackRate] = rate
+        let info = MPNowPlayingInfoCenter.default()
+        info.nowPlayingInfo = metadata
+        info.playbackState = rate > 0 ? .playing : .paused
+    }
+
+    func end() {
+        guard !targets.isEmpty else { return }
+        for (command, target) in targets {
+            command.removeTarget(target)
+            command.isEnabled = false
+        }
+        targets.removeAll()
+        metadata.removeAll()
+        let info = MPNowPlayingInfoCenter.default()
+        info.playbackState = .stopped
+        info.nowPlayingInfo = nil
+    }
+
+    private func register(_ command: MPRemoteCommand, action: @escaping @MainActor (Playback) -> Void) {
+        command.isEnabled = true
+        let target = command.addTarget { [weak playback] _ in
+            Task { @MainActor in
+                if let playback { action(playback) }
+            }
+            return .success
+        }
+        targets.append((command, target))
+    }
+}
+
+struct PlayerPointerTracking: NSViewRepresentable {
+    let hideCursor: Bool
+    let moved: (CGPoint) -> Void
+    let exited: () -> Void
+
+    func makeNSView(context: Context) -> PlayerPointerView { PlayerPointerView() }
+
+    func updateNSView(_ view: PlayerPointerView, context: Context) {
+        view.moved = moved
+        view.exited = exited
+        view.setCursorHidden(hideCursor)
+    }
+
+    static func dismantleNSView(_ view: PlayerPointerView, coordinator: ()) { view.stopTracking() }
+}
+
+@MainActor
+final class PlayerPointerView: NSView {
+    var moved: ((CGPoint) -> Void)?
+    var exited: (() -> Void)?
+    private var monitor: Any?
+    private var cursorHidden = false
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        stopTracking()
+        guard let window else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(windowResignedKey),
+                                               name: NSWindow.didResignKeyNotification, object: window)
+        monitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged,
+                                                             .otherMouseDragged, .leftMouseDown, .rightMouseDown]) { [weak self] event in
+            if let self, event.window === self.window {
+                let point = self.convert(event.locationInWindow, from: nil)
+                if self.bounds.contains(point) {
+                    self.setCursorHidden(false)
+                    self.moved?(point)
+                }
+            }
+            return event
+        }
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited],
+                                      owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { moved?(convert(event.locationInWindow, from: nil)) }
+
+    override func mouseExited(with event: NSEvent) { windowResignedKey() }
+
+    @objc private func windowResignedKey() {
+        setCursorHidden(false)
+        exited?()
+    }
+
+    func stopTracking() {
+        if let monitor { NSEvent.removeMonitor(monitor); self.monitor = nil }
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        setCursorHidden(false)
+    }
+
+    func setCursorHidden(_ hidden: Bool) {
+        let inside = window.map { bounds.contains(convert($0.mouseLocationOutsideOfEventStream, from: nil)) } ?? false
+        let hide = hidden && inside && window?.isKeyWindow == true && NSApp.isActive
+        guard cursorHidden != hide else { return }
+        cursorHidden = hide
+        NSCursor.setHiddenUntilMouseMoves(hide)
+    }
+}
+
 struct PlayerControls: View {
     @ObservedObject var playback: Playback
     let title: String
@@ -121,8 +252,8 @@ struct PlayerControls: View {
                 iconButton("Revenir à la fiche", "chevron.left", action: back)
                 iconButton("Reculer de 10 secondes", "gobackward.10") { skip(-10) }
                     .disabled(playback.seekLimit <= 0 || playback.finished)
-                iconButton(playback.playing || playback.waiting ? "Mettre en pause" : "Lire",
-                           playback.playing || playback.waiting ? "pause.fill" : "play.fill",
+                iconButton(playback.wantsPlayback ? "Mettre en pause" : "Lire",
+                           playback.wantsPlayback ? "pause.fill" : "play.fill",
                            action: playback.togglePlayback)
                     .disabled(playback.finished || playback.error != nil)
                 iconButton("Avancer de 10 secondes", "goforward.10") { skip(10) }
@@ -145,14 +276,15 @@ struct PlayerControls: View {
                            action: toggleFullScreen)
             }
         }
-        .padding(.horizontal, 13).padding(.vertical, 8)
+        .padding(.horizontal, 13).padding(.vertical, 9)
         .background {
-            LinearGradient(colors: [CinemaPalette.background.opacity(fullScreen ? 0.89 : 0.81), .black],
-                           startPoint: .top, endPoint: .bottom)
+            RoundedRectangle(cornerRadius: 16).fill(.ultraThinMaterial)
+            RoundedRectangle(cornerRadius: 16).fill(CinemaPalette.background.opacity(0.76))
         }
-        .overlay(alignment: .top) {
-            LinearGradient(colors: [CinemaPalette.frame, .clear], startPoint: .leading, endPoint: .trailing).frame(height: 1)
+        .overlay {
+            RoundedRectangle(cornerRadius: 16).strokeBorder(CinemaPalette.frame).allowsHitTesting(false)
         }
+        .shadow(color: .black.opacity(0.35), radius: 15, y: 4)
         .onDisappear { scrub = nil }
     }
 

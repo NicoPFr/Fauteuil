@@ -9,6 +9,10 @@ case "$ARCH" in
   *) echo 'Usage: scripts/build-app.sh [native|universal|arm64|x86_64] [destination.app]' >&2; exit 2 ;;
 esac
 command -v swiftc >/dev/null || { echo 'Install Xcode Command Line Tools first: xcode-select --install' >&2; exit 1; }
+if [[ "${FAUTEUIL_REQUIRE_GOOGLE_CLIENT:-0}" == 1 && -z "${FAUTEUIL_GOOGLE_OAUTH_FILE:-}" ]]; then
+  echo 'A public build with one-click Google sign-in requires the production Desktop OAuth client.' >&2
+  exit 1
+fi
 DESTINATION="${2:-$ROOT/build/Fauteuil.app}"
 PARENT="$(dirname -- "$DESTINATION")"
 mkdir -p "$PARENT"
@@ -29,7 +33,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$RESOURCES/downloader
 NATIVE_LIBRARY="$APP/Contents/Frameworks/FauteuilMediaScan.dylib"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 NATIVE_FLAGS=(-isysroot "$SDK" -mmacosx-version-min=13.0 -O2 -Wall -Wextra -fvisibility=hidden -dynamiclib)
-SWIFT_SOURCES=("$ROOT"/app/macos/{Cinema,CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalAppIcon,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView}.swift)
+SWIFT_SOURCES=("$ROOT"/app/macos/{Cinema,CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,AppDeployment,AppUpdates,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalAppIcon,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView,OrangeCapture}.swift)
 for target in "${targets[@]}"; do
   swiftc -parse-as-library -O -sdk "$SDK" -target "$target-apple-macos13.0" -framework AppKit -framework SwiftUI -framework AVKit "${SWIFT_SOURCES[@]}" -o "$WORK/Cinema-$target"
   clang -arch "$target" "${NATIVE_FLAGS[@]}" "$ROOT/app/native/media_scan.c" -o "$WORK/MediaScan-$target.dylib"
@@ -84,13 +88,15 @@ cp "$ROOT/ytmp4.sh" "$ROOT/ytmp4-page.py" "$ROOT/ytmp4-stream.py" "$RESOURCES/do
   done < <(find fauteuil -type f -name '*.py' -print0)
 )
 cp "$ROOT/branding/Fauteuil.icns" "$RESOURCES/Fauteuil.icns"
+cp "$ROOT/branding/foyer-fauteuil.jpg" "$RESOURCES/foyer-fauteuil.jpg"
 cp "$ROOT/branding/salle-fauteuil.jpg" "$RESOURCES/salle-fauteuil.jpg"
 cp "$ROOT/branding/velours-projection.jpg" "$RESOURCES/velours-projection.jpg"
 cp "$ROOT/branding/rideau-fauteuil.jpg" "$RESOURCES/rideau-fauteuil.jpg"
 cp "$ROOT"/branding/ouverture-fauteuil.{jpg,mp4} "$RESOURCES/"
-mkdir -p "$RESOURCES/seasons"
+mkdir -p "$RESOURCES/seasons" "$RESOURCES/seasonal-icons"
 for scene in hiver printemps paques ete musique automne halloween noel reveillon; do
   cp "$ROOT/branding/seasons/$scene.jpg" "$ROOT/branding/seasons/$scene.m4a" "$RESOURCES/seasons/"
+  cp "$ROOT/branding/seasonal-icons/$scene.webp" "$RESOURCES/seasonal-icons/"
 done
 chmod +x "$APP/Contents/MacOS/Cinema" "$RESOURCES/downloader/ytmp4.sh"
 (

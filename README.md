@@ -36,6 +36,13 @@ Le guide détaille le choix de la version macOS, la mise à jour et le premier t
 2. Décompresse l’archive, quitte l’ancienne application et déplace **Fauteuil.app** dans Applications. Choisis **Remplacer** si macOS te le propose. Tes vidéos et réglages sont conservés.
 3. Ouvre Fauteuil. Les [outils de lecture et de téléchargement](docs/RUNTIME.md) sont inclus dans l’application. Utilise **Bibliothèque → Ajouter des vidéos** pour tes fichiers personnels.
 
+À partir de la version 1.5.29, ouvre simplement l’application décompressée et
+accepte l’installation dans **Applications**. Fauteuil vérifie ensuite les
+nouvelles versions à l’ouverture. Le menu **Fauteuil → Rechercher des mises à
+jour…** permet aussi de vérifier à tout moment. Une fois la mise à jour
+téléchargée et vérifiée, tu choisis quand remplacer la copie installée et
+redémarrer.
+
 
 Apple n’a pas notarié la release. macOS peut demander une confirmation dans **Réglages Système → Confidentialité et sécurité** au premier lancement. [Documentation Apple](https://support.apple.com/fr-fr/102445)
 
@@ -44,6 +51,8 @@ Apple n’a pas notarié la release. macOS peut demander une confirmation dans *
 **Faut-il un compte Google ?** Seulement pour synchroniser les abonnements et les playlists personnelles. La médiathèque locale et les playlists publiques ajoutées par lien sont utilisables sans compte Google. [Configuration Google](docs/CONFIGURER_GOOGLE.md)
 
 **Où restent mes vidéos et mes réglages ?** Les fichiers ajoutés restent à leur emplacement. Fauteuil conserve les copies préparées, les métadonnées et les préférences sur le Mac. Les jetons durables sont stockés dans le Trousseau. [Architecture et stockage](docs/ARCHITECTURE.md)
+
+**Comment enregistrer la TV d’Orange ?** Sur macOS 15 ou ultérieur, lance une vidéo dans l’onglet **TV d’Orange**, puis clique sur **Enregistrer**. Tu peux passer à une autre app en laissant une partie de la fenêtre Fauteuil visible. Quand tu arrêtes la capture, le MP4 se trouve dans `~/Movies/Fauteuil/TV d’Orange`. Une vidéo protégée peut apparaître noire dans la capture.
 
 **Tous les titres YouTube sont-ils disponibles ?** La disponibilité dépend des restrictions de la vidéo et des formats proposés par YouTube. Enregistre uniquement les contenus que tu es autorisé à télécharger.
 

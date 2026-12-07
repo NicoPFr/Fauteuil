@@ -19,3 +19,23 @@ sur Apple Silicon, ou remplace `arm64` par `x86_64` sur un Mac Intel.
 `bash scripts/test-bundled-runtime.sh build/Fauteuil.app` teste la lecture
 progressive et la conservation hors ligne à partir de fichiers de test locaux.
 Un FFmpeg avec libx264 est utilisé uniquement pour fabriquer les vidéos de test.
+
+## Nomenclature logicielle (SBOM)
+
+Le fichier CycloneDX 1.6 décrit le contenu de l’archive construite, avec les
+architectures, les versions observées et les empreintes SHA-256 de l’archive et
+des exécutables identifiés. Le workflow CI joint ce fichier à l’archive macOS.
+
+```sh
+python3 scripts/generate-sbom.py build/Fauteuil-macOS-universal.zip \
+  build/Fauteuil-macOS-universal.cdx.json
+```
+
+Le script accepte aussi une application `.app`. Utilise Python 3.11 ou
+ultérieur sur macOS. Le script interroge les versions des outils embarqués
+dans les paquets Fauteuil de confiance. Lire un runtime Intel sur Apple Silicon
+nécessite Rosetta.
+
+Le champ `compositions` signale un inventaire transitif partiel. Les composants
+internes de Python et de Deno y figurent lorsque leur identité et leur version
+sont observables. Les dépendances fournies par macOS sont signalées comme externes.

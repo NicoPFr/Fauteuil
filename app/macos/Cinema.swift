@@ -10,6 +10,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     private var window: NSWindow?
     private var hosting: NSHostingView<CinemaSeasonWindow>?
     private let atmosphere = CinemaAtmosphere()
+    private let updates = AppUpdates()
     private var server: Process?
     private var keyboardMonitor: Any?
     private var episodeChecks: Task<Void, Never>?
@@ -30,9 +31,18 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
             NSApp.terminate(nil)
             return
         }
+        model.playback.mediaControls = PlayerMediaControls(playback: model.playback)
         atmosphere.advanceCalendar(forceIcon: true)
         EpisodeAlertCenter.systemCenter?.delegate = self
         makeWindow()
+        Task {
+            if let window, await updates.offerInstallation(in: window, relaunch: restart) { return }
+            startCatalogue()
+            await checkForUpdates(manual: false)
+        }
+    }
+
+    private func startCatalogue() {
         do {
             let process = try launchServer()
             self.server = process
@@ -60,6 +70,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         window.contentMinSize = NSSize(width: 480, height: 340)
         window.title = "Fauteuil"
         window.collectionBehavior.insert(.fullScreenPrimary)
+        window.acceptsMouseMovedEvents = true
         window.isRestorable = false
         window.isReleasedWhenClosed = false
         window.appearance = NSAppearance(named: .darkAqua)
@@ -175,6 +186,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         atmosphere.advanceCalendar()
         if window?.isKeyWindow == true, model.playerVideo == nil { atmosphere.playEntrance() }
         if ready, [.home, .subscriptions].contains(model.destination) { model.refreshFeed() }
+        if ready { Task { await checkForUpdates(manual: false) } }
     }
 
     func applicationDidResignActive(_ notification: Notification) { atmosphere.stopSound() }
@@ -258,6 +270,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         }
         let app = section("Fauteuil")
         add(app, "À propos de Fauteuil", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", target: NSApp)
+        add(app, "Rechercher des mises à jour…", #selector(checkForUpdatesFromMenu), "", target: self)
         app.addItem(.separator())
         add(app, "Quitter Fauteuil", #selector(NSApplication.terminate(_:)), "q", target: NSApp)
         let file = section("Fichier")
@@ -279,6 +292,21 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         NSApp.mainMenu = main
     }
 
+    @objc private func checkForUpdatesFromMenu() {
+        Task { await checkForUpdates(manual: true) }
+    }
+
+    private func checkForUpdates(manual: Bool) async {
+        guard let window, window.isVisible, !terminationPending,
+              manual || model.playing == nil else { return }
+        await updates.check(in: window, manual: manual, relaunch: restart)
+    }
+
+    private func restart(at destination: URL) throws {
+        try AppDeployment.prepareRelaunch(destination, serverPID: server?.processIdentifier)
+        NSApp.terminate(nil)
+    }
+
     @objc private func focusSearch() {
         guard window?.attachedSheet == nil else { return }
         Task {
@@ -294,7 +322,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard model.playing != nil else { return .terminateNow }
+        guard model.playing != nil || model.orangeCapture.phase != .idle else { return .terminateNow }
         guard !terminationPending else { return .terminateLater }
         terminationPending = true
         let finish = { [weak self] in
@@ -302,8 +330,14 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
             self.terminationPending = false
             sender.reply(toApplicationShouldTerminate: true)
         }
-        Task { await model.playback.close(); finish() }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish() }
+        Task {
+            await model.orangeCapture.finish()
+            await model.playback.close()
+            finish()
+        }
+        if model.orangeCapture.phase == .idle {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { finish() }
+        }
         return .terminateLater
     }
 
@@ -316,6 +350,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     }
 
     static func main() {
+        if AppDeployment.handleRelaunch() { return }
         let app = NSApplication.shared
         let delegate = CinemaApp()
         app.delegate = delegate

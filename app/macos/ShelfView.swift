@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 private struct CatalogueWidthKey: EnvironmentKey { static let defaultValue: CGFloat = 640 }
@@ -9,21 +10,59 @@ extension EnvironmentValues {
     }
 }
 
+struct ShelfPaging {
+    let count: Int
+    let cardWidth: CGFloat
+    let viewport: CGFloat
+    let spacing: CGFloat = 12
+    private let tolerance: CGFloat = 1
+
+    var stride: CGFloat { cardWidth + spacing }
+    var end: CGFloat { max(0, CGFloat(count) * stride - spacing - viewport) }
+
+    func clamp(_ offset: CGFloat) -> CGFloat { min(end, max(0, offset)) }
+
+    func firstVisible(at offset: CGFloat) -> Int {
+        index(Int(ceil((clamp(offset) - tolerance) / stride)))
+    }
+
+    func encompasses(_ index: Int, at offset: CGFloat) -> Bool {
+        let x = CGFloat(index) * stride
+        return x >= clamp(offset) - tolerance && x + cardWidth <= clamp(offset) + viewport + tolerance
+    }
+
+    func page(from offset: CGFloat, forward: Bool) -> Int {
+        if forward {
+            let firstClipped = Int(floor((clamp(offset) + viewport + spacing + tolerance) / stride))
+            return index(max(firstClipped, firstVisible(at: offset)))
+        }
+        let fullCards = max(1, Int(floor((viewport + spacing + tolerance) / stride)))
+        return index(firstVisible(at: offset) - fullCards)
+    }
+
+    private func index(_ index: Int) -> Int { max(0, min(count - 1, index)) }
+}
+
 struct Shelf<Item: Identifiable, Card: View>: View {
     let title: String
     let items: [Item]
     let cardWidth: CGFloat
+    let activate: (Item) -> Void
     var browse: (() -> Void)? = nil
-    @ViewBuilder let card: (Item) -> Card
+    @ViewBuilder let card: (Item, @escaping () -> Void) -> Card
     @State private var offset: CGFloat = 0
+    @State private var requestedOffset: CGFloat?
+    @State private var visibleWidth: CGFloat = 0
+    @State private var selectedID: Item.ID?
+    @FocusState private var keyboardFocused: Bool
     @Namespace private var railSpace
     @Environment(\.catalogueWidth) private var viewport
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.cinemaSeason) private var season
 
-    private let spacing: CGFloat = 12
-    private var stride: CGFloat { cardWidth + spacing }
-    private var overflow: CGFloat { max(0, CGFloat(items.count) * stride - spacing - viewport) }
+    private var paging: ShelfPaging {
+        ShelfPaging(count: items.count, cardWidth: cardWidth, viewport: visibleWidth > 0 ? visibleWidth : viewport)
+    }
 
     var body: some View {
         if !items.isEmpty {
@@ -42,38 +81,84 @@ struct Shelf<Item: Identifiable, Card: View>: View {
                                 .foregroundStyle(CinemaPalette.copper)
                                 .padding(.trailing, 3)
                         }
-                        if overflow > 2 {
-                            arrow("chevron.left", "Précédents", disabled: offset < 2) { page(-1, with: scroll) }
-                            arrow("chevron.right", "Suivants", disabled: offset >= overflow - 2) { page(1, with: scroll) }
+                        if paging.end > 1 {
+                            let position = paging.clamp(requestedOffset ?? offset)
+                            arrow("chevron.left", "Précédents", disabled: position <= 1) { page(forward: false, with: scroll) }
+                            arrow("chevron.right", "Suivants", disabled: position >= paging.end - 1) { page(forward: true, with: scroll) }
                         }
                     }
                     ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: spacing) {
+                        LazyHStack(alignment: .top, spacing: paging.spacing) {
                             ForEach(items) { item in
-                                card(item).frame(width: cardWidth).id(item.id)
+                                card(item) { activate(item) }
+                                    .frame(width: cardWidth)
+                                    .overlay {
+                                        if keyboardFocused && selectedID == item.id {
+                                            RoundedRectangle(cornerRadius: 8)
+                                                .strokeBorder(season.palette.ribbon, lineWidth: 2)
+                                                .allowsHitTesting(false)
+                                                .accessibilityHidden(true)
+                                        }
+                                    }
+                                    .id(item.id)
                             }
                         }
                         .padding(.bottom, 3)
-                        .background {
-                            GeometryReader { geometry in
-                                Color.clear.preference(key: ShelfOffset.self, value: -geometry.frame(in: .named(railSpace)).minX)
+                        .onGeometryChange(for: CGFloat.self) { -$0.frame(in: .named(railSpace)).minX } action: { value in
+                            offset = value
+                            if let requestedOffset, abs(paging.clamp(value) - requestedOffset) <= 1 {
+                                self.requestedOffset = nil
                             }
                         }
                     }
                     .coordinateSpace(name: railSpace)
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
+                        visibleWidth = width
+                        requestedOffset = nil
+                    }
+                    .accessibilityLabel(title)
+                    .accessibilityHint("Flèches gauche et droite pour choisir, Retour pour ouvrir.")
+                    .onChange(of: keyboardFocused) { focused in
+                        if focused, !items.isEmpty { selectedID = items[paging.firstVisible(at: offset)].id }
+                    }
+                    .modifier(ShelfKeyboard(
+                        focus: $keyboardFocused,
+                        previous: { move(by: -1, with: scroll) },
+                        next: { move(by: 1, with: scroll) },
+                        open: activateSelection
+                    ))
+                }
+                .task(id: requestedOffset) {
+                    guard requestedOffset != nil else { return }
+                    do { try await Task.sleep(for: .milliseconds(350)) } catch { return }
+                    requestedOffset = nil
                 }
             }
-            .onPreferenceChange(ShelfOffset.self) { offset = $0 }
         }
     }
 
-    private func page(_ direction: Int, with proxy: ScrollViewProxy) {
-        let delta = CGFloat(direction) * max(stride, floor(viewport / stride) * stride)
-        let next = min(overflow, max(0, offset + delta))
-        let destination = min(items.count - 1, Int((next / stride).rounded(.up)))
+    private func page(forward: Bool, with proxy: ScrollViewProxy) {
+        let index = paging.page(from: requestedOffset ?? offset, forward: forward)
+        requestedOffset = paging.clamp(CGFloat(index) * paging.stride)
+        if keyboardFocused { selectedID = items[index].id }
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
-            proxy.scrollTo(items[destination].id, anchor: .leading)
+            proxy.scrollTo(items[index].id, anchor: .leading)
         }
+    }
+
+    private func move(by step: Int, with proxy: ScrollViewProxy) {
+        guard keyboardFocused, !items.isEmpty else { return }
+        let current = items.firstIndex(where: { $0.id == selectedID }) ?? paging.firstVisible(at: offset)
+        let next = min(items.count - 1, max(0, current + step))
+        selectedID = items[next].id
+        if !paging.encompasses(next, at: offset) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) { proxy.scrollTo(items[next].id) }
+        }
+    }
+
+    private func activateSelection() {
+        guard keyboardFocused, !items.isEmpty else { return }
+        activate(items.first { $0.id == selectedID } ?? items[paging.firstVisible(at: offset)])
     }
 
     private func arrow(_ icon: String, _ action: String, disabled: Bool, perform: @escaping () -> Void) -> some View {
@@ -91,9 +176,37 @@ struct Shelf<Item: Identifiable, Card: View>: View {
     }
 }
 
-private struct ShelfOffset: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+private struct ShelfKeyboard: ViewModifier {
+    let focus: FocusState<Bool>.Binding
+    let previous: () -> Void
+    let next: () -> Void
+    let open: () -> Void
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14, *) {
+            content
+                .focusable(interactions: .edit)
+                .focused(focus)
+                .focusEffectDisabled()
+                .onKeyPress(keys: [.leftArrow, .rightArrow, .return]) { press in
+                    guard focus.wrappedValue,
+                          press.modifiers.intersection([.command, .control, .option, .shift]).isEmpty else { return .ignored }
+                    switch press.key {
+                    case .leftArrow: previous()
+                    case .rightArrow: next()
+                    default: if press.phase == .down { open() }
+                    }
+                    return .handled
+                }
+        } else {
+            content
+                .focusable()
+                .focused(focus)
+                .onCommand(#selector(NSResponder.moveLeft(_:)), perform: previous)
+                .onCommand(#selector(NSResponder.moveRight(_:)), perform: next)
+                .onCommand(#selector(NSResponder.insertNewline(_:)), perform: open)
+        }
+    }
 }
 
 struct ViewingBadge: View {

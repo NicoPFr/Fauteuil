@@ -192,15 +192,12 @@ struct PlayerScreen: View {
     @ObservedObject var model: CatalogueModel
     @ObservedObject var playback: Playback
 
-    @State private var fullScreenControlsHovered = false
-    @StateObject private var windowedControls = WindowedControlsVisibility()
+    @StateObject private var visibility = PlayerControlsVisibility()
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var playbackActive: Bool { playback.playing || playback.waiting }
     private var opening: Bool { model.openingVideo != nil || (playback.waiting && !playback.hasStarted) }
-
-    private var controlsVisible: Bool {
-        model.fullScreen ? fullScreenControlsHovered : windowedControls.visible || !playbackActive
-    }
+    private var canAutoHide: Bool { playback.playing && !opening && !playback.finished && playback.error == nil }
+    private var controlsVisible: Bool { visibility.visible || !canAutoHide }
 
     var body: some View {
         ZStack {
@@ -220,39 +217,31 @@ struct PlayerScreen: View {
                 playbackFeedback
             }
         }
+        .background {
+            PlayerPointerTracking(hideCursor: canAutoHide && !visibility.visible,
+                                  moved: visibility.pointerMoved, exited: visibility.pointerExited)
+        }
         .overlay(alignment: .bottom) {
             if !opening && !playback.finished && playback.error == nil {
                 controls
+                    .frame(maxWidth: 760)
+                    .padding(.horizontal, 12).padding(.bottom, 14)
                     .opacity(controlsVisible ? 1 : 0)
                     .allowsHitTesting(controlsVisible)
                     .accessibilityHidden(!controlsVisible)
-                    .modifier(PlayerControlsHover(fullScreen: model.fullScreen, visible: controlsVisible,
-                                                  onHover: { fullScreenControlsHovered = $0 }))
-                    .animation(model.fullScreen ? nil : .easeOut(duration: 0.2), value: controlsVisible)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: controlsVisible)
             }
         }
-        .contentShape(Rectangle())
-        .onContinuousHover { phase in
-            guard !model.fullScreen else { return }
-            switch phase {
-            case .active(let location):
-                if playbackActive { windowedControls.pointerMoved(to: location) }
-            case .ended:
-                windowedControls.pointerExited()
-            }
+        .onAppear { if canAutoHide { visibility.reveal() } }
+        .onChange(of: canAutoHide) { active in
+            if active { visibility.reveal() }
+            else { visibility.reset() }
         }
-        .onAppear {
-            if playbackActive && !model.fullScreen { windowedControls.reveal() }
+        .onChange(of: model.fullScreen) { _ in
+            visibility.reset()
+            if canAutoHide { visibility.reveal() }
         }
-        .onChange(of: playbackActive) { active in
-            if active && !model.fullScreen { windowedControls.reveal() }
-        }
-        .onChange(of: model.fullScreen) { fullScreen in
-            fullScreenControlsHovered = false
-            windowedControls.reset()
-            if !fullScreen && playbackActive { windowedControls.reveal() }
-        }
-        .onDisappear { windowedControls.reset() }
+        .onDisappear { visibility.reset() }
     }
 
     @ViewBuilder private var playbackFeedback: some View {
@@ -261,7 +250,7 @@ struct PlayerScreen: View {
                 Spacer()
                 Text(subtitle).multilineTextAlignment(.center).font(.title3.weight(.semibold))
                     .padding(8).background(.black.opacity(0.82), in: RoundedRectangle(cornerRadius: 4))
-                    .padding(.bottom, controlsVisible && !playback.finished && playback.error == nil ? 85 : 25)
+                    .padding(.bottom, controlsVisible && !playback.finished && playback.error == nil ? 107 : 25)
             }.allowsHitTesting(false)
         }
         if let error = playback.error {
@@ -286,9 +275,7 @@ struct PlayerScreen: View {
     private var controls: some View {
         PlayerControls(playback: playback, title: video.title, fullScreen: model.fullScreen,
                        back: { Task { await model.closePlayer() } }, toggleFullScreen: { model.toggleFullScreen?() },
-                       onEditingChanged: { editing in
-                           if !model.fullScreen { windowedControls.setEditing(editing) }
-                       })
+                       onEditingChanged: visibility.setEditing)
     }
 
     private var endScreen: some View {
@@ -369,25 +356,6 @@ struct PlayerScreen: View {
         if playback.countdown != nil {
             Button("Annuler le décompte", action: playback.stopAutoplay)
                 .buttonStyle(CinemaButtonStyle(prominent: false))
-        }
-    }
-}
-
-private struct PlayerControlsHover: ViewModifier {
-    let fullScreen: Bool
-    let visible: Bool
-    let onHover: (Bool) -> Void
-
-    func body(content: Content) -> some View {
-        if fullScreen {
-            content
-                .frame(height: visible ? nil : 24, alignment: .bottom)
-                .clipped()
-                .background(.black.opacity(0.001))
-                .contentShape(Rectangle())
-                .onHover(perform: onHover)
-        } else {
-            content
         }
     }
 }

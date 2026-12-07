@@ -4,11 +4,11 @@ La connexion sert à lire tes abonnements YouTube et à proposer leurs dernière
 
 ## Première connexion
 
-Dans **Abonnements**, clique sur **Continuer avec Google**, puis choisis ton compte et confirme l’accès en lecture seule à YouTube. Fauteuil reprend la main et charge les abonnements.
+Dans **Abonnements**, clique sur **Continuer avec Google**. Choisis ton compte dans la fenêtre système et confirme l’accès en lecture seule à YouTube. Fauteuil revient au premier plan et actualise tes abonnements dès que Google confirme la connexion. Si la fenêtre système est indisponible, le navigateur par défaut prend le relais.
 
-Si ton édition affiche **Options de connexion…**, choisis le fichier Google d’un client de bureau. Tu peux reprendre le même fichier que sur un autre Mac. Une fois le fichier choisi, Fauteuil ouvre l’autorisation Google.
+### Configurer une édition de développement
 
-### Créer un client de bureau
+L’import d’un fichier JSON dans **Options de connexion…** est prévu pour les éditions compilées sans client OAuth embarqué. Dans une édition de distribution configurée, le client est déjà inclus.
 
 1. Crée ou sélectionne un projet dans Google Cloud et [active YouTube Data API](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
 2. Dans [Google Auth Platform](https://console.cloud.google.com/auth/branding), renseigne la présentation de l’application et l’audience. En mode Test, ajoute l’adresse du compte Google aux utilisateurs test.
@@ -38,8 +38,11 @@ L’éditeur crée un client de production de type **Application de bureau**, ac
 
 Le build accepte le JSON d’un client de bureau via `FAUTEUIL_GOOGLE_OAUTH_FILE`. Pour un build GitHub Actions déclenché manuellement depuis `main`, le secret de dépôt `FAUTEUIL_DESKTOP_CLIENT` peut contenir ce JSON. Il s’agit du client public de l’application de bureau. Les jetons des utilisateurs restent sur leur Mac.
 
+Le build avec `FAUTEUIL_REQUIRE_GOOGLE_CLIENT=1` échoue si le client de bureau manque. L’éditeur utilise ce contrôle avant de préparer les deux archives de distribution.
+
 ~~~sh
-FAUTEUIL_GOOGLE_OAUTH_FILE=/chemin/client-bureau.json ./scripts/build-app.sh universal
+FAUTEUIL_REQUIRE_GOOGLE_CLIENT=1 FAUTEUIL_GOOGLE_OAUTH_FILE=/chemin/client-bureau.json \
+  FAUTEUIL_BUNDLE_RUNTIME=1 ./scripts/build-app.sh universal
 ~~~
 
 ## Sources officielles

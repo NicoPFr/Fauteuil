@@ -235,8 +235,9 @@ struct SubscriptionsView: View {
 
     private func shelf(_ state: SubscriptionScope, entries: [SubscriptionCatalogue.Entry]) -> some View {
         let anchor = "subscriptions:" + state.rawValue
-        return Shelf(title: state.rawValue, items: Array(entries.prefix(12)), cardWidth: 208, browse: { scope = state }) { entry in
-            card(entry, anchor: anchor)
+        return Shelf(title: state.rawValue, items: Array(entries.prefix(12)), cardWidth: 208, activate: { open($0.video, anchor) },
+                     browse: { scope = state }) { entry, action in
+            card(entry, action: action)
         }.id(anchor)
     }
 
@@ -248,7 +249,7 @@ struct SubscriptionsView: View {
                 Text("Publiées ces 7 derniers jours").font(.callout).foregroundStyle(CinemaPalette.quiet)
             }
             LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
-                ForEach(entries) { entry in card(entry, anchor: "subscription:" + entry.id).id("subscription:" + entry.id) }
+                ForEach(entries) { entry in card(entry) { open(entry.video, "subscription:" + entry.id) }.id("subscription:" + entry.id) }
             }
         }
     }
@@ -263,14 +264,12 @@ struct SubscriptionsView: View {
         }
     }
 
-    private func card(_ entry: SubscriptionCatalogue.Entry, anchor: String) -> some View {
+    private func card(_ entry: SubscriptionCatalogue.Entry, action: @escaping () -> Void) -> some View {
         let video = entry.video
         let subtitle = [entry.channel.title, entry.state == .inProgress ? video.remainingLabel : nil]
             .compactMap { $0 }.joined(separator: " · ")
         return CoverButton(api: model.api, title: video.title, subtitle: subtitle, path: video.thumbnail,
-                    progress: entry.state == .inProgress ? video.progress : nil, duration: video.durationLabel) {
-            open(video, anchor)
-        }
+                    progress: entry.state == .inProgress ? video.progress : nil, duration: video.durationLabel, action: action)
         .overlay(alignment: .topLeading) {
             statusBadge(entry.state).padding(7).allowsHitTesting(false).accessibilityHidden(true)
         }

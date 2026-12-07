@@ -209,8 +209,10 @@ struct FilmFeature<Caption: View>: View {
     @ViewBuilder let caption: () -> Caption
     @Environment(\.cinemaSeason) private var season
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var filmLight: FilmLight?
 
     private var wide: Bool { width >= 820 }
+    private var light: Color { filmLight?.color ?? season.palette.metal }
 
     var body: some View {
         let frameHeight = min(pictureHeight, width * 0.56)
@@ -227,44 +229,65 @@ struct FilmFeature<Caption: View>: View {
                 if wide { still }
                 else { still.frame(height: frameHeight) }
             }
+            .task(id: artwork) {
+                let url = api.url(for: artwork)
+                let image: NSImage?
+                if let url { image = try? await ArtworkCache.shared.image(url, size: .feature) }
+                else { image = nil }
+                guard !Task.isCancelled else { return }
+                let sampled = image.flatMap(FilmLight.sample)
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.47)) { filmLight = sampled }
+            }
     }
 
     private var still: some View {
         GeometryReader { geometry in
-            ZStack(alignment: .trailing) {
-                Cover(api: api, path: artwork, size: .feature)
-                    .id(artwork)
-                    .transition(reduceMotion ? .identity : .projection(light: season.palette.ribbon))
-            }
-            .frame(width: geometry.size.width * (wide ? 0.87 : 1), height: geometry.size.height)
-            .overlay {
-                if wide {
-                    LinearGradient(stops: [
-                        .init(color: .black.opacity(0.86), location: 0),
-                        .init(color: .black.opacity(0.75), location: 0.42),
-                        .init(color: .clear, location: 0.79),
-                    ], startPoint: .leading, endPoint: .trailing)
-                } else {
-                    LinearGradient(stops: [.init(color: .clear, location: 0.34),
-                                           .init(color: .black.opacity(0.8), location: 1)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .mask {
-                if wide {
-                    LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.2), location: 0.27),
-                                           .init(color: .black, location: 0.62), .init(color: .black, location: 0.94),
-                                           .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing)
-                } else { Rectangle() }
+            let size = geometry.size
+            let screenWidth = wide ? min(size.width * 0.68, max(0, size.height - 44) * 16 / 9) : size.width
+            let screenHeight = min(size.height, screenWidth * 9 / 16)
+            ZStack(alignment: wide ? .trailing : .top) {
+                ProjectionSpill(light: light)
+                projection(width: screenWidth, height: screenHeight)
+                    .padding(.trailing, wide ? 8 : 0)
             }
             .mask {
-                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.13),
-                                       .init(color: .black, location: wide ? 0.69 : 0.55),
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: wide ? 0.76 : 0.61),
                                        .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
             }
         }
         .clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+
+    private func projection(width: CGFloat, height: CGFloat) -> some View {
+        let frame = RoundedRectangle(cornerRadius: wide ? 11 : 8)
+        return ZStack {
+            Cover(api: api, path: artwork, size: .feature)
+                .id(artwork)
+                .transition(reduceMotion ? .identity : .projection(light: light))
+        }
+        .frame(width: width, height: height)
+        .clipShape(frame)
+        .overlay {
+            frame.strokeBorder(LinearGradient(colors: [light.opacity(0.74), CinemaPalette.stage, light.opacity(0.42)],
+                                             startPoint: .topTrailing, endPoint: .bottomLeading), lineWidth: 1)
+        }
+        .overlay(alignment: .topTrailing) {
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: 0.5))
+                path.addLine(to: CGPoint(x: 11.5, y: 0.5))
+                path.addLine(to: CGPoint(x: 11.5, y: 12))
+            }.stroke(.white.opacity(0.55), lineWidth: 1).frame(width: 12, height: 12).padding(10)
+        }
+        .shadow(color: light.opacity(0.3), radius: 21, y: 1)
+        .mask {
+            if wide {
+                LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.22), location: 0.29),
+                                       .init(color: .black, location: 0.61)], startPoint: .leading, endPoint: .trailing)
+            } else {
+                LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.58),
+                                       .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom)
+            }
+        }
     }
 }
 

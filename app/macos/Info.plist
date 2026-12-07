@@ -15,11 +15,24 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.5.22</string>
+	<string>1.5.29</string>
 	<key>CFBundleVersion</key>
-	<string>58</string>
+	<string>65</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>io.github.nicopfr.fauteuil.google</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>fauteuil-auth</string></array>
+		</dict>
+	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>13.0</string>
+	<key>NSScreenCaptureUsageDescription</key>
+	<string>Fauteuil enregistre sa propre fenêtre et le son de la TV d’Orange lorsque tu le demandes.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

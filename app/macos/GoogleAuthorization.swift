@@ -5,6 +5,7 @@ import AuthenticationServices
 final class GoogleAuthorization: NSObject, ASWebAuthenticationPresentationContextProviding {
     private let window: NSWindow
     private var session: ASWebAuthenticationSession?
+    private var signIn: GoogleSignIn?
     private(set) var error: Error?
 
     init(window: NSWindow) { self.window = window }
@@ -14,11 +15,18 @@ final class GoogleAuthorization: NSObject, ASWebAuthenticationPresentationContex
               signIn.authorizationUrl.host == "accounts.google.com" else {
             throw CatalogueAPI.Failure(text: "Adresse de connexion Google inattendue.")
         }
-        let request = ASWebAuthenticationSession(url: signIn.authorizationUrl, callbackURLScheme: "fauteuil-auth") { [weak self] url, error in
+        self.signIn = signIn
+        let request = ASWebAuthenticationSession(url: signIn.authorizationUrl, callbackURLScheme: "fauteuil-auth") {
+            [weak self] url, error in
             Task { @MainActor in
                 guard let self, self.session != nil else { return }
-                if let error = error as? ASWebAuthenticationSessionError, error.code == .canceledLogin {
-                    self.error = CancellationError()
+                if let error = error as? ASWebAuthenticationSessionError {
+                    if error.code == .canceledLogin {
+                        self.error = CancellationError()
+                    } else {
+                        do { try self.openSystemBrowser() }
+                        catch { self.error = error }
+                    }
                     return
                 }
                 if let error {
@@ -35,14 +43,22 @@ final class GoogleAuthorization: NSObject, ASWebAuthenticationPresentationContex
         }
         request.presentationContextProvider = self
         session = request
-        guard request.start() else {
-            throw CatalogueAPI.Failure(text: "Impossible de démarrer la connexion Google avec macOS.")
+        if !request.start() { try openSystemBrowser() }
+    }
+
+    private func openSystemBrowser() throws {
+        let request = session
+        session = nil
+        request?.cancel()
+        guard let signIn, NSWorkspace.shared.open(signIn.authorizationUrl) else {
+            throw CatalogueAPI.Failure(text: "Impossible d’ouvrir la fenêtre de connexion Google.")
         }
     }
 
     func finish(returnToWindow: Bool) {
         let request = session
         session = nil
+        signIn = nil
         request?.cancel()
         if returnToWindow && window.isVisible {
             NSApp.activate(ignoringOtherApps: true)

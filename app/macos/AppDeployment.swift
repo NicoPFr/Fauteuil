@@ -1,0 +1,164 @@
+import AppKit
+import Darwin
+
+struct FauteuilVersion: Comparable {
+    private let parts: [Int]
+
+    init?(_ value: String) {
+        let segments = value.split(separator: ".", omittingEmptySubsequences: false)
+        guard segments.count == 3 else { return nil }
+        let numbers = segments.compactMap { Int($0) }
+        guard numbers.count == 3, numbers.allSatisfy({ $0 >= 0 }),
+              numbers.map(String.init).joined(separator: ".") == value else { return nil }
+        parts = numbers
+    }
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        lhs.parts.lexicographicallyPrecedes(rhs.parts)
+    }
+}
+
+enum AppDeployment {
+    static let identifier = "io.github.nicopfr.fauteuil"
+    private static let installName = "Fauteuil.app"
+    private static let relaunchFlag = "--fauteuil-relaunch"
+    private static let files = FileManager.default
+
+    struct Failure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    enum InstallOffer {
+        case install(URL), replace(URL), open(URL)
+
+        var destination: URL {
+            switch self {
+            case .install(let url), .replace(let url), .open(let url): return url
+            }
+        }
+    }
+
+    static var bundled: Bool {
+        Bundle.main.object(forInfoDictionaryKey: "FauteuilBundledRuntime") as? Bool == true
+    }
+
+    static var architecture: String {
+        var flag: Int32 = 0
+        var size = MemoryLayout.size(ofValue: flag)
+        return sysctlbyname("hw.optional.arm64", &flag, &size, nil, 0) == 0 && flag == 1 ? "arm64" : "x86_64"
+    }
+
+    static var applicationsFolders: [URL] {
+        [URL(fileURLWithPath: "/Applications", isDirectory: true),
+         files.homeDirectoryForCurrentUser.appendingPathComponent("Applications", isDirectory: true)]
+    }
+
+    static func isInstalled(_ url: URL, in folders: [URL] = applicationsFolders) -> Bool {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return folders.contains { path.hasPrefix($0.resolvingSymlinksInPath().standardizedFileURL.path + "/") }
+    }
+
+    static func installedIdentity(_ url: URL) -> (version: FauteuilVersion, build: Int)? {
+        let info = url.appendingPathComponent("Contents/Info.plist")
+        guard let data = try? Data(contentsOf: info),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              plist["CFBundleIdentifier"] as? String == identifier,
+              let version = (plist["CFBundleShortVersionString"] as? String).flatMap(FauteuilVersion.init)
+        else { return nil }
+        return (version, (plist["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0)
+    }
+
+    static func offer(for source: URL, in folders: [URL] = applicationsFolders) -> InstallOffer? {
+        guard !isInstalled(source, in: folders), let current = installedIdentity(source) else { return nil }
+        let destinations = folders.map { $0.appendingPathComponent(installName, isDirectory: true) }
+        let existing = destinations.compactMap { url in installedIdentity(url).map { (url, $0) } }
+            .max { ($0.1.version, $0.1.build) < ($1.1.version, $1.1.build) }
+        if let (url, identity) = existing {
+            return (identity.version, identity.build) < (current.version, current.build) ? .replace(url) : .open(url)
+        }
+        let vacant = destinations.filter { !files.fileExists(atPath: $0.path) }
+        let writable = vacant.first { files.isWritableFile(atPath: $0.deletingLastPathComponent().path) }
+        if let url = writable ?? vacant.last { return .install(url) }
+        return nil
+    }
+
+    static func validate(_ url: URL, version: FauteuilVersion? = nil, requiresRuntime: Bool = false) throws {
+        let bundle = Bundle(url: url)
+        guard let identity = installedIdentity(url), version == nil || identity.version == version,
+              let executable = bundle?.executableURL, files.isExecutableFile(atPath: executable.path) else {
+            throw Failure(message: "Cette copie de Fauteuil est invalide.")
+        }
+        if requiresRuntime {
+            let interpreter = url.appendingPathComponent("Contents/Resources/runtime/\(architecture)/bin/python3")
+            guard files.isExecutableFile(atPath: interpreter.path) else {
+                throw Failure(message: "Cette mise à jour ne correspond pas à ton Mac.")
+            }
+        }
+        try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", url.path],
+                failure: "La signature de cette copie de Fauteuil n’a pas pu être vérifiée.")
+    }
+
+    static func install(_ source: URL, at destination: URL, replacing: Bool) throws {
+        let parent = destination.deletingLastPathComponent()
+        try files.createDirectory(at: parent, withIntermediateDirectories: true)
+        let stage = parent.appendingPathComponent(".fauteuil-\(UUID().uuidString)", isDirectory: true)
+        try files.createDirectory(at: stage, withIntermediateDirectories: false,
+                                  attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: stage) }
+        let copy = stage.appendingPathComponent(installName, isDirectory: true)
+        try run("/usr/bin/ditto", [source.path, copy.path], failure: "Impossible de copier Fauteuil dans Applications.")
+        try validate(copy, requiresRuntime: true)
+
+        if replacing {
+            guard let previous = installedIdentity(destination), let next = installedIdentity(copy),
+                  (previous.version, previous.build) < (next.version, next.build) else {
+                throw Failure(message: "La version installée de Fauteuil a changé. Relance la vérification.")
+            }
+            // Swap atomically so a failed replacement cannot remove the installed copy.
+            guard renamex_np(copy.path, destination.path, UInt32(RENAME_SWAP)) == 0 else {
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+        } else {
+            try files.moveItem(at: copy, to: destination)
+        }
+    }
+
+    static func prepareRelaunch(_ app: URL, serverPID: Int32?) throws {
+        let helper = Process()
+        helper.executableURL = Bundle(url: app)?.executableURL
+        guard helper.executableURL != nil else { throw Failure(message: "Impossible de relancer Fauteuil.") }
+        helper.arguments = [relaunchFlag, String(getpid()), String(serverPID ?? 0)]
+        helper.standardOutput = FileHandle.nullDevice
+        helper.standardError = FileHandle.nullDevice
+        try helper.run()
+    }
+
+    static func handleRelaunch() -> Bool {
+        let args = CommandLine.arguments
+        guard args.count > 1, args[1] == relaunchFlag else { return false }
+        guard args.count == 4, let previous = Int32(args[2]), let server = Int32(args[3]),
+              previous > 1, server == 0 || server > 1 else { return true }
+        let deadline = ProcessInfo.processInfo.systemUptime + 20
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            if kill(previous, 0) != 0 && errno == ESRCH,
+               server == 0 || (kill(server, 0) != 0 && errno == ESRCH) {
+                try? run("/usr/bin/open", ["-n", "-a", Bundle.main.bundleURL.path], failure: "Impossible de relancer Fauteuil.")
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        return true
+    }
+
+    static func run(_ tool: String, _ arguments: [String], failure: String) throws {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: tool)
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else { throw Failure(message: failure) }
+    }
+}

@@ -44,9 +44,10 @@ def bundled_desktop_client(path):
 
 
 def desktop_client(override):
-    if override:
+    bundled = bundled_desktop_client(config.APP_ROOT / "google-oauth-desktop.json")
+    if override and override != bundled[0]:
         return override, keychain("get", name="google-client-secret")
-    return bundled_desktop_client(config.APP_ROOT / "google-oauth-desktop.json")
+    return bundled
 
 
 def keychain(action, value=None, name="google-refresh"):
