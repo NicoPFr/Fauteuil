@@ -1,0 +1,147 @@
+name: Synchronize release BOMs
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing Fauteuil release tag, including drafts
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
+    secrets:
+      DTRACK_API_KEY:
+      GLPI_USER_TOKEN:
+      GLPI_APP_TOKEN:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-boms-${{ inputs.tag || github.event.release.tag_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+
+jobs:
+  inventory:
+    name: Inventory the ${{ matrix.package }} archive
+    strategy:
+      matrix:
+        include:
+          - package: Apple-Silicon
+            runner: macos-15
+          - package: Intel
+            runner: macos-15-intel
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    env:
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Download the published archive and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          mkdir release-inputs
+          cd release-inputs
+          archive="Fauteuil-macOS-$PACKAGE"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern "$archive.zip" \
+            --pattern SHA256SUMS.txt -- "$RELEASE_TAG"
+          assets=$(gh release view --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' -- "$RELEASE_TAG")
+          if printf '%s\n' "$assets" | grep -Fxq "$archive.cdx.json"; then
+            gh release download --repo "$GITHUB_REPOSITORY" --pattern "$archive.cdx.json" -- "$RELEASE_TAG"
+          fi
+      - name: Verify the archive and inventory its contents
+        run: |
+          cd "$RUNNER_TEMP/release-inputs"
+          archive="Fauteuil-macOS-$PACKAGE"
+          inventory="$GITHUB_WORKSPACE/scripts/release-boms.py"
+          python "$inventory" verify "$archive.zip"
+          # Preserve the BOM-Link of a BOM already attached to this release.
+          if [ ! -f "$archive.cdx.json" ]; then
+            python "$GITHUB_WORKSPACE/scripts/generate-sbom.py" "$archive.zip" "$archive.cdx.json"
+          fi
+          python "$inventory" verify "$archive.zip" "$archive.cdx.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bom-${{ matrix.package }}
+          path: ${{ runner.temp }}/release-inputs/*.cdx.json
+          if-no-files-found: error
+          retention-days: 7
+
+  attach:
+    needs: inventory
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      draft: ${{ steps.release.outputs.draft }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-bom-*
+          merge-multiple: true
+          path: boms
+      - name: Attach both inventories to the GitHub release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -o pipefail
+          release=$(gh release view --repo "$GITHUB_REPOSITORY" --json isDraft,assets -- "$RELEASE_TAG")
+          echo "draft=$(jq -er '.isDraft | tostring' <<<"$release")" >> "$GITHUB_OUTPUT"
+          for package in Apple-Silicon Intel; do
+            file="Fauteuil-macOS-$package.cdx.json"
+            if jq -e --arg file "$file" '.assets | any(.name == $file)' <<<"$release" >/dev/null; then
+              gh release download --repo "$GITHUB_REPOSITORY" --pattern "$file" --output "$RUNNER_TEMP/$file" -- "$RELEASE_TAG"
+              cmp "boms/$file" "$RUNNER_TEMP/$file"
+            else
+              gh release upload --repo "$GITHUB_REPOSITORY" "$RELEASE_TAG" "boms/$file"
+            fi
+          done
+
+  synchronize:
+    needs: attach
+    if: needs.attach.outputs.draft == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-bom-*
+          merge-multiple: true
+          path: boms
+      - name: Send the SBOMs to Dependency-Track
+        env:
+          DTRACK_URL: ${{ vars.DTRACK_URL }}
+          DTRACK_API_KEY: ${{ secrets.DTRACK_API_KEY }}
+        run: python3 scripts/release-boms.py dependency-track boms
+      - name: Record the packages in GLPI
+        if: ${{ !cancelled() }}
+        env:
+          GLPI_API_URL: ${{ vars.GLPI_API_URL }}
+          GLPI_SOFTWARE_ID: ${{ vars.GLPI_SOFTWARE_ID }}
+          GLPI_PROJECT_ID: ${{ vars.GLPI_PROJECT_ID }}
+          GLPI_USER_TOKEN: ${{ secrets.GLPI_USER_TOKEN }}
+          GLPI_APP_TOKEN: ${{ secrets.GLPI_APP_TOKEN }}
+        run: python3 scripts/release-boms.py glpi boms
