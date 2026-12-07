@@ -10,7 +10,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.error import HTTPError, URLError
+from urllib.error import URLError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from uuid import UUID
@@ -99,27 +99,26 @@ class Api:
         self.headers = {"Accept": "application/json", "Content-Type": "application/json", **headers}
         self.opener = build_opener(NoRedirect())
 
-    def request(self, method, path, body=None, headers=None):
+    def request(self, method, path, body=None, headers=None, *, include_headers=False):
         data = json.dumps(body).encode() if body is not None else None
         req = Request(self.base_url + "/" + path, data=data, method=method,
                       headers={**self.headers, **(headers or {})})
         with self.opener.open(req, timeout=30) as response:
             payload = response.read()
-            return json.loads(payload) if payload else None
+            result = json.loads(payload) if payload else None
+            return (result, response.headers) if include_headers else result
 
     def children(self, path, headers):
+        separator = "&" if "?" in path else "?"
         start = 0
         while True:
-            try:
-                batch = self.request("GET", f"{path}?range={start}-{start + 99}", headers=headers)
-            except HTTPError as error:
-                if error.code == 416 and start:
-                    return
-                raise
+            page = f"{path}{separator}range={start}-{start + 99}"
+            batch, response_headers = self.request("GET", page, headers=headers, include_headers=True)
             yield from batch
-            if len(batch) < 100:
-                return
             start += len(batch)
+            total = response_headers.get("Content-Range", "").rpartition("/")[2]
+            if not batch or (start >= int(total) if total.isdecimal() else len(batch) < 100):
+                return
 
 
 def packages(directory):
@@ -155,7 +154,7 @@ def glpi_sync(api, package_list):
 
         def is_linked():
             query = urlencode({f"searchText[{field}]": value for field, value in project_link.items()})
-            items = api.request("GET", f"Item_Project?{query}", headers=headers)
+            items = api.children(f"Item_Project?{query}", headers)
             return any(all(str(item.get(key)) == str(value) for key, value in project_link.items())
                        for item in items)
 
