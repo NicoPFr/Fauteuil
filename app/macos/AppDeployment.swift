@@ -95,17 +95,24 @@ enum AppDeployment {
         installedIdentity(url).map { "\($0.version.string).\($0.build)" }
     }
 
-    static func launchArguments(for app: URL) -> [String] {
-        ["-n", app.standardizedFileURL.path, "--args", installedLaunchFlag]
+    @MainActor
+    static func relaunchConfiguration() -> NSWorkspace.OpenConfiguration {
+        let options = NSWorkspace.OpenConfiguration()
+        options.createsNewApplicationInstance = true
+        options.allowsRunningApplicationSubstitution = false
+        options.arguments = [installedLaunchFlag]
+        return options
     }
 
-    static func offer(for source: URL, in folders: [URL] = applicationsFolders) -> InstallOffer? {
+    static func offer(for source: URL, in folders: [URL] = applicationsFolders,
+                      includeInstalledCopy: Bool = true) -> InstallOffer? {
         guard !isInstalled(source, in: folders), let current = installedIdentity(source) else { return nil }
         let destinations = folders.map { $0.appendingPathComponent(installName, isDirectory: true) }
         let existing = destinations.compactMap { url in installedIdentity(url).map { (url, $0) } }
             .max { ($0.1.version, $0.1.build) < ($1.1.version, $1.1.build) }
         if let (url, identity) = existing {
-            return (identity.version, identity.build) < (current.version, current.build) ? .replace(url) : .open(url)
+            if (identity.version, identity.build) < (current.version, current.build) { return .replace(url) }
+            return includeInstalledCopy ? .open(url) : nil
         }
         let vacant = destinations.filter { !files.fileExists(atPath: $0.path) }
         let writable = vacant.first { files.isWritableFile(atPath: $0.deletingLastPathComponent().path) }
@@ -164,6 +171,7 @@ enum AppDeployment {
         try helper.run()
     }
 
+    @MainActor
     static func handleRelaunch() -> Bool {
         let args = CommandLine.arguments
         guard args.count > 1, args[1] == relaunchFlag else { return false }
@@ -173,14 +181,33 @@ enum AppDeployment {
         guard isInstalled(destination), installedIdentity(destination) != nil else { return true }
         let deadline = ProcessInfo.processInfo.systemUptime + 20
         while ProcessInfo.processInfo.systemUptime < deadline {
-            if kill(previous, 0) != 0 && errno == ESRCH,
-               server == 0 || (kill(server, 0) != 0 && errno == ESRCH) {
-                try? run("/usr/bin/open", launchArguments(for: destination), failure: "Impossible de relancer Fauteuil.")
+            if processExited(previous), server == 0 || processExited(server) {
+                openInstalledCopy(at: destination)
                 break
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
         return true
+    }
+
+    private static func processExited(_ pid: Int32) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        if proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size {
+            // An exited process may remain visible until its parent reaps it.
+            return info.pbi_status == UInt32(SZOMB)
+        }
+        return kill(pid, 0) != 0 && errno == ESRCH
+    }
+
+    @MainActor
+    private static func openInstalledCopy(at destination: URL) {
+        // Launch Services invokes this callback on a concurrent queue.
+        let completed = DispatchSemaphore(value: 0)
+        let callback: @Sendable (NSRunningApplication?, Error?) -> Void = { _, _ in completed.signal() }
+        NSWorkspace.shared.openApplication(at: destination, configuration: relaunchConfiguration(),
+                                           completionHandler: callback)
+        _ = completed.wait(timeout: .now() + .seconds(10))
     }
 
     static func run(_ tool: String, _ arguments: [String], failure: String) throws {

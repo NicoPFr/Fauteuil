@@ -51,6 +51,17 @@ class OfflineDownloadTest(unittest.TestCase):
         self.assertTrue(next(jobs.managed_downloads(VIDEO_ID))["kept"])
         self.assertFalse(next((self.root / "À regarder").iterdir()).joinpath("stream").exists())
 
+    def test_ready_only_returns_cached_media_without_starting_a_download(self):
+        with patch.object(jobs, "run_download") as download:
+            self.assertIsNone(jobs.progressive_source(VIDEO_ID, ready_only=True))
+            download.assert_not_called()
+        with patch.object(jobs, "download_attempt", side_effect=self.downloaded):
+            saved = jobs.run_download(VIDEO_ID, keep=True)
+        with patch.object(jobs, "run_download") as download:
+            ready = jobs.progressive_source(VIDEO_ID, ready_only=True)
+            self.assertEqual(ready["path"], saved["path"])
+            download.assert_not_called()
+
     def test_keep_joins_in_progress_playback_and_preserves_the_same_file(self):
         started, complete = threading.Event(), threading.Event()
 

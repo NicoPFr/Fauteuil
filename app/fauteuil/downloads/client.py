@@ -4,7 +4,12 @@ import http.client
 import json
 import socket
 
-from fauteuil.config import DOWNLOAD_TIMEOUT
+from fauteuil.catalogue.twitch import TWITCH_ID
+from fauteuil.config import DOWNLOAD_TIMEOUT, TWITCH_DOWNLOAD_TIMEOUT
+
+
+def request_timeout(video_id):
+    return (TWITCH_DOWNLOAD_TIMEOUT if TWITCH_ID.fullmatch(video_id) else DOWNLOAD_TIMEOUT) + 30
 
 
 class DownloadServiceUnavailable(RuntimeError):
@@ -67,16 +72,17 @@ class DownloadClient:
 
     def run_download(self, video_id, *, keep=False):
         return self._call(
-            "download", timeout=DOWNLOAD_TIMEOUT + 30, video_id=video_id, keep=keep
+            "download", timeout=request_timeout(video_id), video_id=video_id, keep=keep
         )
 
-    def progressive_source(self, video_id, *, start=0, wait_for_file=False):
+    def progressive_source(self, video_id, *, start=0, wait_for_file=False, ready_only=False):
         return self._call(
             "play",
-            timeout=DOWNLOAD_TIMEOUT + 30,
+            timeout=4 if ready_only else request_timeout(video_id),
             video_id=video_id,
             start=start,
             wait_for_file=wait_for_file,
+            ready_only=ready_only,
         )
 
     def prepare_trip(self, profile, selection, *, allowed=None):

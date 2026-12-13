@@ -378,6 +378,8 @@ final class CatalogueModel: ObservableObject {
             return
         }
         detailHistory.removeAll()
+        detailTask?.cancel()
+        loadingDetails = false
         detail = nil
         collection = nil
         searchTask?.cancel()
@@ -390,6 +392,10 @@ final class CatalogueModel: ObservableObject {
                 let result: [Video] = try await api.get("api/search", query: ["q": term])
                 guard !Task.isCancelled else { return }
                 searchResults = result
+                if result.count == 1, let video = result.first, video.isTwitchReplay {
+                    searching = false
+                    open(video)
+                }
                 if !result.isEmpty { await reloadIndexedVideos() }
             } catch {
                 if !Task.isCancelled { searchNotice = error.localizedDescription }
@@ -538,7 +544,7 @@ final class CatalogueModel: ObservableObject {
                 playing = nil
             }
             do {
-                let source: PlaybackSource = try await api.post("api/play", body: ["id": video.id, "start": start], timeout: 1_820)
+                let source: PlaybackSource = try await api.post("api/play", body: ["id": video.id, "start": start], timeout: video.transferTimeout)
                 guard !Task.isCancelled else { return }
                 if fromEnd {
                     await playback.close()
@@ -597,7 +603,7 @@ final class CatalogueModel: ObservableObject {
         let poll = trackDownload(video.id)
         defer { poll.cancel(); offlineDownloadID = nil; percentage = nil }
         do {
-            let _: APIReply = try await api.post("api/download/keep", body: ["id": video.id], timeout: 1_820)
+            let _: APIReply = try await api.post("api/download/keep", body: ["id": video.id], timeout: video.transferTimeout)
             if detail?.id == video.id { open(video) }
             await reload()
         } catch { report(error) }
@@ -605,7 +611,12 @@ final class CatalogueModel: ObservableObject {
 
     func toggleSaved(_ video: Video) async {
         do {
-            let result: APIReply = try await api.post("api/watchlist", body: ["id": video.id, "remove": video.watchlisted == true])
+            let id = video.isTwitchReplay ? (video.sourceId ?? video.id) : video.id
+            let result: APIReply = try await api.post("api/watchlist", body: [
+                "id": id, "remove": video.watchlisted == true,
+                "title": video.title, "thumbnail": video.thumbnail ?? "",
+                "duration": video.duration ?? 0, "channel": video.channel ?? "",
+            ])
             if detail?.id == video.id { detail?.watchlisted = result.saved }
             await reload()
         } catch { report(error) }

@@ -7,6 +7,7 @@ import urllib.parse
 from fauteuil.catalogue.metadata import publication_date
 from fauteuil.catalogue.series import group_youtube_series
 from fauteuil.catalogue.taxonomy import classify_video, genre_label
+from fauteuil.catalogue.twitch import TWITCH_ID, cached_replays
 from fauteuil.media.index import managed_downloads
 from fauteuil.media.library import (
     display_title,
@@ -19,6 +20,7 @@ from fauteuil.media.library import (
     video_metadata,
 )
 from fauteuil.storage.database import db
+from fauteuil.youtube.links import YOUTUBE_ID
 from fauteuil.youtube.subscriptions import saved_subscription_feed
 from fauteuil.youtube.watch_history import catalogued_watches
 
@@ -56,6 +58,10 @@ def library_items(profile):
         and not re.search(r"#shorts|\bshorts\b", x["title"] or "", re.I)
     ]
     known = {item["id"]: item for item in items}
+    for replay in cached_replays():
+        replay["thumb"] = replay["thumbnail"]
+        known[replay["id"]] = replay
+        items.append(replay)
     feed = saved_subscription_feed()
     for video in feed.get("items", []) if isinstance(feed, dict) else []:
         if not isinstance(video, dict) or not video.get("id"):
@@ -110,8 +116,9 @@ def library_items(profile):
         for row in db("select path,added_at from imported_videos")
     }
     remote_metadata = {item["id"]: item for item in items}
-    titles = source_title_index(items)
+    titles = source_title_index(item for item in items if YOUTUBE_ID.fullmatch(item["id"]))
     positions = defaultdict(int)
+    local_replays = set()
     for path, series_root, season in local_catalogue():
         try:
             file_stat = path.stat()
@@ -122,6 +129,8 @@ def library_items(profile):
         )
         metadata = video_metadata(path)
         source_id = local_source_id(path, metadata, titles)
+        if source_id and TWITCH_ID.fullmatch(source_id):
+            local_replays.add(source_id)
         source = remote_metadata.get(source_id, {})
         video_id = "local:" + str(path)
         series = series_identifier(series_root) if series_root else None
@@ -159,9 +168,9 @@ def library_items(profile):
                 "finished_at": finished.get(video_id) or finished.get(source_id),
             }
         )
-    history = catalogued_watches(
-        profile, [item.get("source_id") or item["id"] for item in items if not item.get("local") or item.get("source_id")]
-    )
+    items = [item for item in items if item["id"] not in local_replays]
+    ids = [item.get("source_id") or item["id"] for item in items]
+    history = catalogued_watches(profile, [ident for ident in ids if YOUTUBE_ID.fullmatch(ident)])
     for item in items:
         source_id = item.get("source_id") or item["id"]
         if source_id in history:
@@ -188,8 +197,10 @@ def watchlist_items(profile):
             "select id,title,thumb,duration,channel,added from watchlist_profile where profile=? order by added desc",
             (profile,),
         )
-        if int(x["duration"] or 0) > 180
-        and not re.search(r"#shorts|\bshorts\b", x["title"] or "", re.I)
+        if TWITCH_ID.fullmatch(x["id"]) or (
+            int(x["duration"] or 0) > 180
+            and not re.search(r"#shorts|\bshorts\b", x["title"] or "", re.I)
+        )
     ]
     for x in rows:
         x["thumbnail"] = x.pop("thumb", "")

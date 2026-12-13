@@ -1,5 +1,6 @@
 import json
 import threading
+import urllib.request
 from unittest.mock import patch
 
 from fauteuil.downloads import cleanup
@@ -95,6 +96,23 @@ class PlaybackCleanupTest(GatewayTestCase):
         del registry.active[VIDEO_ID]
         cleanup.retry_playback_cleanup(VIDEO_ID)
         self.assertFalse(stage.exists())
+
+    def test_stream_survives_registration_between_stage_lookups(self):
+        stage, media = self.fixture(registered=False)
+        stream = stage / "stream"
+        stream.mkdir()
+        manifest = b"#EXTM3U\n#EXT-X-ENDLIST\n"
+        (stream / "index.m3u8").write_bytes(manifest)
+
+        def finish_download(stage_name):
+            self.assertEqual(stage_name, stage.name)
+            self.register(media)
+            return False
+
+        url = f"http://127.0.0.1:{self.server.server_port}/api/stream/{stage.name}/index.m3u8"
+        with patch.object(self.server.downloads, "is_active_stage", create=True, side_effect=finish_download):
+            with urllib.request.urlopen(url, timeout=5) as response:
+                self.assertEqual(response.read(), manifest)
 
     def test_download_service_transport_and_failure_isolation(self):
         stage, media = self.fixture()

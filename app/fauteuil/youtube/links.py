@@ -3,6 +3,8 @@
 import re
 import urllib.parse
 
+YOUTUBE_ID = re.compile(r"[A-Za-z0-9_-]{11}")
+
 
 def youtube_link(value):
     try:
@@ -23,7 +25,7 @@ def youtube_link(value):
         video_id = urllib.parse.parse_qs(url.query).get("v", [""])[0]
     else:
         video_id = ""
-    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+    if not YOUTUBE_ID.fullmatch(video_id):
         return None, "Colle un lien vers une vidéo YouTube individuelle."
     return video_id, None
 

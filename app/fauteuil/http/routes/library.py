@@ -5,6 +5,7 @@ import time
 from urllib.parse import parse_qs
 
 from fauteuil.catalogue.history import history_page
+from fauteuil.catalogue.twitch import TWITCH_ID, cached_replays
 from fauteuil.catalogue.views import library_items, watchlist_items
 from fauteuil.media.library import (
     display_title,
@@ -168,6 +169,10 @@ class LibraryRoutes:
                 )
             return self.send_json({"ok": True, "saved": False})
         row = db("select * from videos where id=?", (vid,))
+        if isinstance(vid, str) and TWITCH_ID.fullmatch(vid):
+            cached = cached_replays(vid)
+            if cached:
+                row = [dict(cached[0], thumb=cached[0]["thumbnail"])]
         if row:
             x = dict(row[0])
             thumb = x["thumb"]

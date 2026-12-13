@@ -7,6 +7,7 @@ import subprocess
 from fauteuil.catalogue.details import title_details
 from fauteuil.catalogue.metadata import add, remember_search
 from fauteuil.catalogue.taxonomy import classify_video, youtube_metadata
+from fauteuil.catalogue.twitch import twitch_link
 from fauteuil.youtube.links import youtube_link
 
 
@@ -14,7 +15,13 @@ def search_titles(profile, query, *, prepared=None):
     raw_query = " ".join(query.split())
     q = raw_query[:200]
     if not q:
-        return {"error": "Saisis un titre, un sujet ou un lien YouTube."}
+        return {"error": "Saisis un titre, un sujet ou un lien vidéo."}
+    replay_id, link_error = twitch_link(raw_query[:2048])
+    if link_error:
+        return {"error": link_error}
+    if replay_id:
+        detail = title_details(profile, replay_id)
+        return detail if detail.get("error") else [detail]
     video_id, link_error = youtube_link(raw_query[:2048])
     if link_error:
         return {"error": link_error}

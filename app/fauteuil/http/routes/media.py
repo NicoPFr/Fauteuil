@@ -8,6 +8,7 @@ import urllib.parse as up
 
 from fauteuil import config
 from fauteuil.catalogue.playback import end_of_video
+from fauteuil.catalogue.twitch import playback_id
 from fauteuil.downloads.client import DownloadServiceUnavailable
 from fauteuil.media.index import playback_source
 from fauteuil.media.library import (
@@ -112,21 +113,28 @@ class MediaRoutes:
         stage = (config.DOWNLOAD_ROOT / match[1]).resolve()
         if stage.parent != config.DOWNLOAD_ROOT.resolve():
             return self.send_error(404)
-        registered = any(
-            pathlib.Path(row["path"]).resolve().is_relative_to(stage)
-            for row in db("select path from temporary_downloads")
-        )
-        if not registered:
+        def registered():
+            return any(
+                pathlib.Path(row["path"]).resolve().is_relative_to(stage)
+                for row in db("select path from temporary_downloads")
+            )
+
+        if not registered():
             try:
-                if not self.server.downloads.is_active_stage(match[1]):
-                    return self.send_error(404)
+                active = self.server.downloads.is_active_stage(match[1])
             except DownloadServiceUnavailable:
                 return self.send_error(503)
+            # The worker can register the MP4 and release the stage between the two lookups.
+            if not active and not registered():
+                return self.send_error(404)
         folder = stage / "stream"
         path = folder / match[2]
         if folder.is_symlink() or path.is_symlink() or not path.is_file():
             return self.send_error(404)
-        body = path.read_bytes()
+        try:
+            body = path.read_bytes()
+        except OSError:
+            return self.send_error(404)
         self.send_response(200)
         self.send_header(
             "Content-Type",
@@ -266,7 +274,7 @@ class MediaRoutes:
             self.send_error(415)
             return
         ident = d.get("id")
-        if not isinstance(ident, str) or not re.fullmatch(r"[A-Za-z0-9_-]{11}", ident):
+        if not playback_id(ident):
             return self.send_json({"ok": False, "error": "Téléchargement introuvable."})
         return self.send_json(self.server.downloads.remove_managed_download(ident))
 
@@ -289,11 +297,9 @@ class MediaRoutes:
                     {"ok": False, "error": "Le fichier vidéo local est introuvable."}
                 )
             return self.send_json(playback_source(path))
-        if not isinstance(video_id, str) or not re.fullmatch(
-            r"[A-Za-z0-9_-]{11}", video_id
-        ):
+        if not playback_id(video_id):
             return self.send_json(
-                {"ok": False, "error": "Identifiant YouTube invalide."}
+                {"ok": False, "error": "Identifiant vidéo invalide."}
             )
 
         if route == "/api/play":
@@ -302,6 +308,7 @@ class MediaRoutes:
                     video_id,
                     start=d.get("start", 0),
                     wait_for_file=d.get("wait_for_file") is True,
+                    ready_only=d.get("ready_only") is True,
                 )
             )
         return self.send_json(self.server.downloads.run_download(video_id, keep=True))

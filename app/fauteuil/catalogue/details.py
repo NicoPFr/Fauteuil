@@ -2,25 +2,27 @@
 
 import json
 import pathlib
-import re
 import subprocess
 import time
 import urllib.parse
 
 from fauteuil.catalogue.metadata import add
 from fauteuil.catalogue.taxonomy import classify_video, genre_label, youtube_metadata
+from fauteuil.catalogue.twitch import TWITCH_ID, cached_replays, replay_metadata
 from fauteuil.media.index import managed_downloads
 from fauteuil.media.library import (
     display_title,
-    embedded_youtube_id,
+    embedded_source_id,
     is_local_video,
     local_cover_url,
+    local_source_file,
     local_youtube_file,
     video_metadata,
 )
 from fauteuil.storage.database import connect, db
 from fauteuil.youtube.links import (
     YOUTUBE_LOGIN_MESSAGE,
+    YOUTUBE_ID,
     YOUTUBE_STATE_TTL,
     youtube_login_required,
     youtube_video_state,
@@ -41,19 +43,20 @@ def video_tags(tags, video_id):
 
 def local_details(profile, path, requested_id):
     local_id = "local:" + str(path)
+    meta = video_metadata(path)
+    tags = meta["tags"]
+    source_id = embedded_source_id(tags)
+    saved_id = source_id if source_id and TWITCH_ID.fullmatch(source_id) else requested_id
     saved = bool(
         db(
-            "select id from watchlist_profile where profile=? and id=?",
-            (profile, requested_id),
+            "select id from watchlist_profile where profile=? and id in (?,?)",
+            (profile, requested_id, saved_id),
         )
     )
     progress = db(
         "select current,duration,updated from playback_profile where profile=? and id=?",
         (profile, local_id),
     )
-    meta = video_metadata(path)
-    tags = meta["tags"]
-    source_id = embedded_youtube_id(tags)
     return classify_video(
         {
             "id": requested_id,
@@ -88,13 +91,16 @@ def downloaded_details(profile, entry):
     )
     metadata = video_metadata(path)
     tags = metadata["tags"]
+    is_twitch = bool(TWITCH_ID.fullmatch(video_id))
+    replays = cached_replays(video_id) if is_twitch else []
+    replay = replays[0] if replays else {}
     description = (tags.get("synopsis") or "").strip() or (
         tags.get("description") or ""
     ).strip()
     if not description:
         # Legacy MP4s may still have the original description in the catalogue.
-        cached = db("select description from video_synopses where id=?", (video_id,))
-        description = (cached[0]["description"] or "").strip() if cached else ""
+        cached = [] if is_twitch else db("select description from video_synopses where id=?", (video_id,))
+        description = (cached[0]["description"] or "").strip() if cached else replay.get("description", "")
     cover = path.with_suffix(".jpg")
     return classify_video(
         {
@@ -103,13 +109,13 @@ def downloaded_details(profile, entry):
             "downloaded": True,
             "kept": bool(entry["kept"]),
             "description": description,
-            "channel": tags.get("artist") or "YouTube",
+            "channel": tags.get("artist") or replay.get("channel") or ("Twitch" if is_twitch else "YouTube"),
             "duration": int(metadata["duration"]),
             **video_tags(tags, video_id),
             "thumbnail": (
                 "/api/thumb?path=" + urllib.parse.quote(str(cover))
                 if cover.is_file()
-                else ""
+                else replay.get("thumbnail", "")
             ),
             "watchlisted": saved,
             "progress": dict(progress[0]) if progress else None,
@@ -239,7 +245,7 @@ def viewing_details(profile, detail, source_id=None, local_id=None):
     )[0]["finished_at"]
     if completed is not None:
         detail["finished_at"] = completed
-    if not source_id.startswith("local:"):
+    if YOUTUBE_ID.fullmatch(source_id):
         watched = catalogued_watches(profile, [source_id]).get(source_id)
         if watched is not None:
             detail["youtube_watched_at"] = watched
@@ -252,7 +258,26 @@ def title_details(profile, video_id, *, preview=False, prefer_local_id=False, pr
         if not is_local_video(path):
             return {"error": "Fichier local introuvable"}
         return viewing_details(profile, local_details(profile, path, video_id))
-    if not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+    if TWITCH_ID.fullmatch(video_id):
+        path = local_source_file(video_id)
+        if path is not None:
+            local_id = "local:" + str(path)
+            return viewing_details(profile, local_details(profile, path, local_id))
+        download = next(managed_downloads(video_id), None)
+        if download:
+            return viewing_details(profile, downloaded_details(profile, download))
+        detail = replay_metadata(video_id)
+        if "error" in detail:
+            return detail
+        rows = db(
+            "select current,duration,updated from playback_profile where profile=? and id=?",
+            (profile, video_id),
+        )
+        saved = db("select 1 from watchlist_profile where profile=? and id=?", (profile, video_id))
+        return viewing_details(profile, classify_video(dict(
+            detail, watchlisted=bool(saved), progress=dict(rows[0]) if rows else None,
+        )))
+    if not YOUTUBE_ID.fullmatch(video_id):
         return {"error": "Fiche vidéo introuvable."}
     path = local_youtube_file(video_id)
     if path is not None:

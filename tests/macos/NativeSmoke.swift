@@ -11,6 +11,11 @@ struct NativeSmoke {
         app.setActivationPolicy(.prohibited)
         Task {
             do {
+                if CommandLine.arguments.contains("--twitch-only") {
+                    try await run()
+                    print("PASS: native Twitch replay search and details")
+                    exit(0)
+                }
                 try testSeasonCalendar()
                 try testSeasonalIcons()
                 try testSeasonalIconRotation()
@@ -87,16 +92,22 @@ struct NativeSmoke {
         try writeBundle(installed, build: "67")
         try require(offers(source) && !offers(installed),
                     "La proposition d’installation doit concerner uniquement la copie téléchargée.")
-        let launch = AppDeployment.launchArguments(for: installed)
-        try require(launch.first == "-n" && launch[1] == installed.path && launch[2] == "--args",
-                    "La relance doit ouvrir le chemin installé et transmettre son marqueur.")
-        try require(!offers(source, arguments: ["Fauteuil", "-psn_0_1", launch[3]]),
+        let launch = AppDeployment.relaunchConfiguration()
+        try require(launch.createsNewApplicationInstance && !launch.allowsRunningApplicationSubstitution,
+                    "La relance doit empêcher macOS de substituer une copie déjà ouverte.")
+        try require(AppDeployment.offer(for: source, in: [applications], includeInstalledCopy: false) == nil,
+                    "Une copie déjà à jour ne doit pas provoquer de relance automatique.")
+        try require(!offers(source, arguments: ["Fauteuil", "-psn_0_1"] + launch.arguments),
                     "Une relance après installation ne doit jamais rouvrir l’assistant.")
         AppDeployment.deferInstallation(of: source, defaults: defaults)
         try require(!offers(source) && offers(source, manual: true),
                     "Plus tard doit mémoriser le choix tout en laissant la commande du menu disponible.")
         try writeBundle(source, build: "68")
         try require(offers(source), "Un nouveau build peut à nouveau proposer l’installation.")
+        guard case .replace(let destination) = AppDeployment.offer(for: source, in: [applications], includeInstalledCopy: false) else {
+            throw CatalogueAPI.Failure(text: "Un build plus récent doit remplacer la copie installée.")
+        }
+        try require(destination == installed, "Le build plus ancien doit être remplacé dans Applications.")
     }
 
     private static func testShelfPaging() throws {
@@ -268,6 +279,7 @@ struct NativeSmoke {
         private var withheld = true
 
         func releaseFrames() { lock.withLock { withheld = false } }
+        func holdFrames() { lock.withLock { withheld = true } }
 
         override func hasNewPixelBuffer(forItemTime itemTime: CMTime) -> Bool {
             lock.withLock { !withheld } && super.hasNewPixelBuffer(forItemTime: itemTime)
@@ -358,6 +370,36 @@ struct NativeSmoke {
         }
         try require(playback.error == nil, "La reprise du flux affiche une erreur.")
         await playback.close()
+
+        let output = WithheldStartupFrames(pixelBufferAttributes: nil)
+        output.releaseFrames()
+        let frozen = Playback(api: api, stallDelay: .milliseconds(1300), makeStartupOutput: { output })
+        frozen.setVolume(0)
+        window.contentView = VideoSurface(player: frozen.player)
+        frozen.open(video, source: source, start: 16, playlist: nil, preferences: preferences)
+        try await until("Le flux doit démarrer avant la simulation du gel d’image.") {
+            frozen.hasStarted && frozen.position >= 16
+                && (frozen.player.currentItem?.asset as? AVURLAsset)?.url.path.hasSuffix(".m3u8") == true
+        }
+        let lastFrame = frozen.position
+        output.holdFrames()
+        try await until("L’image figée doit déclencher une reprise même si le compteur avance.") {
+            frozen.playing && (frozen.player.currentItem?.asset as? AVURLAsset)?.url.path == "/api/media"
+        }
+        try require(abs(frozen.position - lastFrame) < 1.25, "La reprise a dépassé la dernière image affichée.")
+        await frozen.close()
+
+        let ready = Playback(api: api)
+        ready.setVolume(0)
+        window.contentView = VideoSurface(player: ready.player)
+        let readyVideo = try JSONDecoder().decode(Video.self, from: Data(#"{"id":"readyVideo1","title":"Fichier terminé"}"#.utf8))
+        ready.open(readyVideo, source: source, start: 15, playlist: nil, preferences: preferences)
+        try await until("Le fichier terminé doit prendre le relais du flux avant le blocage.") {
+            ready.playing && ready.position >= 18
+                && (ready.player.currentItem?.asset as? AVURLAsset)?.url.path == "/api/media"
+        }
+        try require(!ready.finished && ready.error == nil, "Le basculement vers le fichier a interrompu la lecture.")
+        await ready.close()
         window.orderOut(nil)
     }
 
@@ -475,6 +517,10 @@ struct NativeSmoke {
         let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
         let health: APIReply = try await api.get("api/health")
         try require(health.ok == true, "Le lancement natif n’atteint pas le service local.")
+        if args.contains("--twitch-only") {
+            try await testTwitchReplaySearch(api)
+            return
+        }
         try await testAutomaticStartupRecovery(api)
         try await testStreamContinuity(api)
         let (_, root) = try await api.session.data(from: api.origin)
@@ -683,5 +729,17 @@ struct NativeSmoke {
         }
         try require(model.failure == nil, model.failure ?? "")
         window.orderOut(nil)
+        try await testTwitchReplaySearch(api)
+    }
+
+    private static func testTwitchReplaySearch(_ api: CatalogueAPI) async throws {
+        let model = CatalogueModel(api: api)
+        model.query = "https://www.twitch.tv/videos/123456"
+        model.search()
+        try await until("Un lien Twitch doit ouvrir la fiche du replay.") {
+            model.detail?.id == "twitch:123456" && !model.loadingDetails
+        }
+        try require(model.detail?.description == "Un replay de démonstration." && model.playerVideo == nil,
+                    "La fiche Twitch doit afficher le synopsis avant toute lecture.")
     }
 }

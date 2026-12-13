@@ -39,6 +39,7 @@ final class AppUpdates {
     private var offeringInstallation = false
     private var lastCheck: Date?
     private var offeredTag: String?
+    private let deferredUpdateKey = "deferredUpdateTag"
     private let session: URLSession
 
     init() {
@@ -52,7 +53,7 @@ final class AppUpdates {
         let copy = Bundle.main.bundleURL
         guard AppDeployment.bundled, window.attachedSheet == nil, !offeringInstallation,
               AppDeployment.canOfferInstallation(for: copy, manual: manual),
-              let offer = AppDeployment.offer(for: copy) else { return false }
+              let offer = AppDeployment.offer(for: copy, includeInstalledCopy: manual) else { return false }
         offeringInstallation = true
         defer { offeringInstallation = false }
         let alert = NSAlert()
@@ -120,14 +121,19 @@ final class AppUpdates {
                 if manual { await message("Fauteuil est à jour", "Version installée \(value).", in: window) }
                 return
             }
-            guard window.attachedSheet == nil, window.isVisible, manual || offeredTag != release.tag else { return }
+            guard window.attachedSheet == nil, window.isVisible,
+                  manual || (offeredTag != release.tag && UserDefaults.standard.string(forKey: deferredUpdateKey) != release.tag)
+            else { return }
             offeredTag = release.tag
             let alert = NSAlert()
             alert.messageText = "Fauteuil \(release.tag.dropFirst()) est disponible"
             alert.informativeText = "Télécharge la mise à jour, puis choisis quand redémarrer. Ta médiathèque reste en place."
             alert.addButton(withTitle: "Télécharger")
             alert.addButton(withTitle: "Plus tard")
-            guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else { return }
+            guard await alert.beginSheetModal(for: window) == .alertFirstButtonReturn else {
+                UserDefaults.standard.set(release.tag, forKey: deferredUpdateKey)
+                return
+            }
             startedDownload = true
             let stage = FileManager.default.temporaryDirectory.appendingPathComponent("fauteuil-update-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: false,
@@ -138,7 +144,10 @@ final class AppUpdates {
             confirm.messageText = "La mise à jour est prête"
             confirm.addButton(withTitle: "Installer et redémarrer")
             confirm.addButton(withTitle: "Plus tard")
-            guard await confirm.beginSheetModal(for: window) == .alertFirstButtonReturn else { return }
+            guard await confirm.beginSheetModal(for: window) == .alertFirstButtonReturn else {
+                UserDefaults.standard.set(release.tag, forKey: deferredUpdateKey)
+                return
+            }
             let current = Bundle.main.bundleURL
             let destination: URL
             let replacing: Bool

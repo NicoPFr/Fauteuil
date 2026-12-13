@@ -14,6 +14,7 @@ MOVIES = Path(
 DATA = Path(os.environ.get("CINEMA_DATA_DIR", Path.home() / "Movies/Youtube/Cinema"))
 DB = DATA / "catalogue.sqlite3"
 DOWNLOAD_TIMEOUT = 1800
+TWITCH_DOWNLOAD_TIMEOUT = 4 * 3600
 PORT = 8765
 OAUTH_REDIRECT = f"http://127.0.0.1:{PORT}"
 DOWNLOAD_ROOT = DATA / "À regarder"

@@ -32,6 +32,7 @@ ffmpeg -nostdin -loglevel error -i "$stream/rendition_video.m3u8" -i "$stream/re
   -i "$stream/rendition_a1.m3u8" -map 0:v -map 1:a -map 2:a -c copy \
   -metadata:s:a:0 language=jpn -metadata:s:a:1 language=fra "$stream/../fixture.mp4"
 PYTHONPATH=app python3 - "$scratch/port" <<'PY' &
+import json
 import sys
 import time
 from pathlib import Path
@@ -42,13 +43,25 @@ from fauteuil.media.index import playback_source
 from fauteuil.storage.database import connect, initialize
 
 def play(handler, data):
-    if data.get("id") == "abcdefghijk" and data.get("wait_for_file"):
+    if data.get("ready_only") and data.get("id") != "readyVideo1":
+        return handler.send_json(None)
+    if (data.get("id") == "abcdefghijk" and data.get("wait_for_file")) or (
+        data.get("id") == "readyVideo1" and data.get("ready_only")
+    ):
         return handler.send_json(playback_source(config.DOWNLOAD_ROOT / "0123456789abcdef" / "fixture.mp4", temporary=True))
     # Keep the source pending long enough to exercise the actual opening clip.
     time.sleep({7: 5, 8: 1.5}.get(data.get("start"), 0))
     return handler.start_playback_or_download("/api/play", data)
 
+def search(handler, url):
+    replay = {"id": "twitch:123456", "title": "Replay de test", "duration": 120,
+              "description": "Un replay de démonstration.", "channel": "Twitch", "thumbnail": ""}
+    with connect() as db:
+        db.execute("insert or ignore into twitch_replays values(?,?)", (replay["id"], json.dumps(replay)))
+    return handler.search(url)
+
 GatewayHandler.POST_ROUTES["/api/play"] = play
+GatewayHandler.GET_ROUTES["/api/search"] = search
 config.configure_tools()
 initialize()
 with connect() as db:
@@ -75,4 +88,4 @@ ditto branding/seasonal-icons "$test_app/Resources/seasonal-icons"
 swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
   app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,AppDeployment,AppUpdates,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalAppIcon,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView,OrangeCapture}.swift \
   tests/macos/NativeSmoke.swift -o "$test_app/MacOS/native-smoke"
-"$test_app/MacOS/native-smoke" "http://127.0.0.1:$(cat "$scratch/port")" "$CINEMA_IMPORT_TOKEN"
+"$test_app/MacOS/native-smoke" "http://127.0.0.1:$(cat "$scratch/port")" "$CINEMA_IMPORT_TOKEN" "$@"

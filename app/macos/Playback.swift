@@ -39,6 +39,9 @@ final class Playback: ObservableObject {
     private var switching: Task<Void, Never>?
     private var startupDeadline: Task<Void, Never>?
     private var stallWatch: Task<Void, Never>?
+    private var fileWatch: Task<Void, Never>?
+    private var streamOutput: AVPlayerItemVideoOutput?
+    private var decodedPosition: Double?
     private var userSeek: UUID?
     private var retriedHTTPItem = false
     var mediaControls: PlayerMediaControls?
@@ -74,6 +77,7 @@ final class Playback: ObservableObject {
     }
 
     var onNext: ((Video) -> Void)?
+    var playlistID: String? { active?.playlist }
 
     init(api: CatalogueAPI, stallDelay: Duration = .seconds(8), makeStartupOutput: @escaping () -> AVPlayerItemVideoOutput = {
         AVPlayerItemVideoOutput(pixelBufferAttributes: nil)
@@ -124,7 +128,8 @@ final class Playback: ObservableObject {
                     guard self.startupDeadline == nil else { return }
                 }
                 // A queued event may still describe the live edge before the initial seek.
-                let seconds = self.player.currentTime().seconds
+                let playhead = self.player.currentTime().seconds
+                let seconds = self.sampleStreamPosition() ?? playhead
                 self.updateTimeline(seconds)
                 self.updateSubtitle(at: seconds)
                 if self.endingLookup == nil, self.duration > 0, self.duration - seconds <= 30 {
@@ -159,6 +164,9 @@ final class Playback: ObservableObject {
         observation?.invalidate()
         stallWatch?.cancel()
         stallWatch = nil
+        fileWatch?.cancel()
+        fileWatch = nil
+        clearFrameOutput()
         userSeek = nil
         player.pause()
         let item = AVPlayerItem(url: url)
@@ -289,7 +297,9 @@ final class Playback: ObservableObject {
     }
 
     private func finishStartup(_ item: AVPlayerItem) {
-        stopFrameCheck()
+        streamOutput = progressiveStart?.output
+        decodedPosition = progressiveStart.map { _ in item.currentTime().seconds }
+        progressiveStart = nil
         item.preferredForwardBufferDuration = 0
         startupDeadline?.cancel()
         startupDeadline = nil
@@ -300,19 +310,74 @@ final class Playback: ObservableObject {
         updateTimeline(current)
         mediaControls?.update(position: current, duration: duration, rate: playing ? player.rate : 0)
         watchForStall(item, revision: sequence)
+        if active?.source.progressive == true { watchForCompletedFile(item, revision: sequence) }
+    }
+
+    // AVPlayer can continue advancing its clock while its video is frozen.
+    private func sampleStreamPosition() -> Double? {
+        guard let output = streamOutput else { return nil }
+        if userSeek == nil, player.timeControlStatus == .playing {
+            let time = output.itemTime(forHostTime: CACurrentMediaTime())
+            if time.isNumeric, output.hasNewPixelBuffer(forItemTime: time) {
+                var presented = CMTime.invalid
+                if output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: &presented) != nil,
+                   presented.isNumeric, presented.seconds >= 0 {
+                    decodedPosition = presented.seconds
+                }
+            }
+        }
+        return decodedPosition
+    }
+
+    private func watchForCompletedFile(_ item: AVPlayerItem, revision: UUID) {
+        guard let id = active?.video.id else { return }
+        fileWatch?.cancel()
+        fileWatch = Task { [weak self, weak item] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                guard let self, let item, sequence == revision, player.currentItem === item,
+                      interruptedItem !== item, !finished else { return }
+                guard wantsPlayback, userSeek == nil else { continue }
+                let candidate: PlaybackSource? = try? await api.post("api/play",
+                    body: ["id": id, "ready_only": true], timeout: 4)
+                guard !Task.isCancelled, sequence == revision, player.currentItem === item,
+                      interruptedItem !== item, !finished else { return }
+                guard wantsPlayback, userSeek == nil, let candidate, candidate.progressive != true,
+                      let url = api.url(for: candidate.mediaUrl) else { continue }
+                let file = AVURLAsset(url: url)
+                let measured = try? await file.load(.duration)
+                guard !Task.isCancelled, sequence == revision, player.currentItem === item,
+                      interruptedItem !== item, !finished else { return }
+                guard wantsPlayback, userSeek == nil else { continue }
+                let start = sampleStreamPosition() ?? position
+                // Verify that the finished file actually covers the current position and the remaining programme.
+                guard start.isFinite, let total = measured?.seconds, total.isFinite, total - start > 2,
+                      duration <= 0 || total >= duration - 2 else { return }
+                useCompletedFile(candidate, url: url, at: start, revision: revision)
+                return
+            }
+        }
+    }
+
+    private func useCompletedFile(_ file: PlaybackSource, url: URL, at start: Double, revision: UUID) {
+        checkpoint = start
+        active?.source = file
+        switching = nil
+        loadSidecar(path: file.path, revision: revision)
+        attach(url, at: start, revision: revision)
     }
 
     private func watchForStall(_ item: AVPlayerItem, revision: UUID) {
         stallWatch?.cancel()
         // Unlike AVPlayer's periodic observer, this clock keeps running during a freeze.
         stallWatch = Task { [weak self, weak item] in
-            var lastPosition = item?.currentTime().seconds ?? 0
+            var lastPosition = self?.decodedPosition ?? item?.currentTime().seconds ?? 0
             var lastAdvance = ContinuousClock.now
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 guard let self, let item, self.sequence == revision, self.player.currentItem === item,
                       self.interruptedItem !== item, !self.finished else { return }
-                let current = item.currentTime().seconds
+                let current = self.sampleStreamPosition() ?? item.currentTime().seconds
                 let now = ContinuousClock.now
                 if !self.wantsPlayback || self.userSeek != nil || (current.isFinite && abs(current - lastPosition) >= 0.05) {
                     if current.isFinite { lastPosition = current }
@@ -325,9 +390,11 @@ final class Playback: ObservableObject {
         }
     }
 
-    private func stopFrameCheck() {
-        if let output = progressiveStart?.output { player.currentItem?.remove(output) }
+    private func clearFrameOutput() {
+        if let output = progressiveStart?.output ?? streamOutput { player.currentItem?.remove(output) }
         progressiveStart = nil
+        streamOutput = nil
+        decodedPosition = nil
     }
 
     private func recoverStream(_ item: AVPlayerItem, from minimumStart: Double,
@@ -336,12 +403,14 @@ final class Playback: ObservableObject {
         guard interruptedItem !== item else { return }
         interruptedItem = item
         let hadStarted = hasStarted && startupDeadline == nil
-        let current = item.currentTime().seconds
+        let current = decodedPosition ?? item.currentTime().seconds
         let start = hadStarted && current.isFinite ? max(0, current) : minimumStart
         checkpoint = start
         stallWatch?.cancel()
         stallWatch = nil
-        stopFrameCheck()
+        fileWatch?.cancel()
+        fileWatch = nil
+        clearFrameOutput()
         startupDeadline?.cancel()
         startupDeadline = nil
         item.cancelPendingSeeks()
@@ -367,17 +436,15 @@ final class Playback: ObservableObject {
         let revision = sequence
         switching = Task {
             do {
-                let file: PlaybackSource = try await api.post("api/play", body: ["id": active.video.id, "start": start, "wait_for_file": true], timeout: 1_820)
+                let file: PlaybackSource = try await api.post("api/play", body: ["id": active.video.id, "start": start, "wait_for_file": true], timeout: active.video.transferTimeout)
                 guard sequence == revision else { return }
                 guard let url = api.url(for: file.mediaUrl), url.host == api.origin.host, url.port == api.origin.port else {
                     throw CatalogueAPI.Failure(text: "Le fichier vidéo est indisponible.")
                 }
-                self.active?.source = file
-                switching = nil
-                loadSidecar(path: file.path, revision: revision)
-                attach(url, at: start, revision: revision)
+                useCompletedFile(file, url: url, at: start, revision: revision)
             } catch {
                 guard sequence == revision else { return }
+                switching = nil
                 waiting = false
                 wantsPlayback = false
                 mediaControls?.end()
@@ -389,7 +456,8 @@ final class Playback: ObservableObject {
     private func record(closing: Bool = false, ended: Bool = false) {
         guard let active else { return }
         let starting = startupDeadline != nil || (interruptedItem != nil && interruptedItem === player.currentItem)
-        let time = starting ? checkpoint : player.currentTime().seconds
+        let time = starting ? checkpoint : (ended ? player.currentTime().seconds
+                                                   : decodedPosition ?? player.currentTime().seconds)
         let duration = active.source.duration ?? player.currentItem?.duration.seconds ?? 0
         guard time.isFinite, duration.isFinite, duration > 0, ended || time > 0 else { return }
         let fields: [String: Any] = [
@@ -436,6 +504,7 @@ final class Playback: ObservableObject {
         guard userSeek == request, player.currentItem === item else { return }
         userSeek = nil
         if positioned {
+            if streamOutput != nil { decodedPosition = player.currentTime().seconds }
             updateTimeline(player.currentTime().seconds)
             updateSubtitle(at: position)
             mediaControls?.update(position: position, duration: duration, rate: player.rate)
@@ -549,7 +618,7 @@ final class Playback: ObservableObject {
         guard !finished, let item = player.currentItem, interruptedItem !== item else { return }
         if let active, active.source.progressive == true, switching == nil,
            let duration = active.source.duration,
-           player.currentTime().seconds < duration - 2 {
+           (decodedPosition ?? player.currentTime().seconds) < duration - 2 {
             recoverStream(item, from: active.start)
             return
         }
@@ -621,7 +690,9 @@ final class Playback: ObservableObject {
         localHTTPFallback = nil
         startupDeadline?.cancel()
         startupDeadline = nil
-        stopFrameCheck()
+        fileWatch?.cancel()
+        fileWatch = nil
+        clearFrameOutput()
         player.currentItem?.cancelPendingSeeks()
         if let periodic { player.removeTimeObserver(periodic) }
         periodic = nil

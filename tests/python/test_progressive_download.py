@@ -41,7 +41,7 @@ class ProgressiveDownloadTest(unittest.TestCase):
             event = Mock(**{"is_set.return_value": False, "wait.side_effect": wait})
             state = SimpleNamespace(lock=threading.Lock(), closing=threading.Event(), active={ident: stage},
                                     playback={ident: {"event": event}})
-            with (patch.object(jobs, "registry", state), patch.object(jobs, "local_youtube_file", return_value=None),
+            with (patch.object(jobs, "registry", state), patch.object(jobs, "local_source_file", return_value=None),
                   patch.object(jobs, "managed_downloads", return_value=iter(()))):
                 source = jobs.progressive_source(ident, start=5.5)
             self.assertTrue(source["progressive"])

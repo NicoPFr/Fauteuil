@@ -10,7 +10,8 @@ import subprocess
 import sys
 from time import sleep, time
 
-FORMAT = 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[ext=mp4][vcodec^=avc1]'
+TWITCH_FORMAT = os.environ.get('YT_CINEMA_TWITCH_FORMAT')
+FORMAT = TWITCH_FORMAT or 'bestvideo[vcodec^=avc1]+bestaudio[acodec^=mp4a]/best[ext=mp4][vcodec^=avc1]'
 OUTPUT_TEMPLATE = '%(title)s/%(title)s.%(ext)s'
 METADATA_PATH = Path('/fauteuil-metadata')
 MAX_AUDIO_TRACKS = 4
@@ -99,6 +100,8 @@ def remux_stream(info, stage, output):
     if duration <= 0 or info.get('live_status') in ('is_live', 'is_upcoming', 'post_live'):
         raise ValueError('Le replay de cette vidéo n’est pas encore disponible.')
     estimated = sum(float(s.get('filesize') or s.get('filesize_approx') or 0) for s in streams)
+    if TWITCH_FORMAT:
+        estimated = max(estimated, duration * sum(float(s.get('tbr') or 0) for s in streams) * 125)
     reserve = int(os.environ.get('YT_CINEMA_RESERVE_BYTES', 5 * 1024**3))
     required = reserve + 2 * estimated
     available = shutil.disk_usage(stage).free
@@ -135,6 +138,9 @@ def remux_stream(info, stage, output):
             command += ['-map', f'{index}:a:0']
     else:
         command += ['-map', '0:a:0?']
+    if TWITCH_FORMAT:
+        # Twitch supplies ADTS AAC in MPEG-TS. Fragmented MP4 needs AAC config.
+        command += ['-bsf:a', 'aac_adtstoasc']
     command += ['-c', 'copy', '-f', 'hls', '-hls_time', '2', '-hls_playlist_type', 'event',
                 '-hls_segment_type', 'fmp4', '-hls_flags', 'temp_file', '-progress', 'pipe:1', '-nostats']
     if multitrack:
@@ -165,6 +171,8 @@ def remux_stream(info, stage, output):
                 write_state(stage, state)
         if process.wait():
             raise ValueError('Le téléchargement a été interrompu. Vérifie ta connexion.')
+    if TWITCH_FORMAT and state['seconds'] < duration - 10:
+        raise ValueError('Le flux Twitch s’est arrêté avant la fin du replay.')
     state['input_complete'] = True
     write_state(stage, state)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -195,7 +203,8 @@ def remux_stream(info, stage, output):
 
 
 def extraction_command(url):
-    return ['yt-dlp', '--no-warnings', '--no-playlist', '--extractor-args', 'youtube:lang=fr',
+    options = ['--ignore-config'] if TWITCH_FORMAT else ['--extractor-args', 'youtube:lang=fr']
+    return ['yt-dlp', *options, '--no-warnings', '--no-playlist',
             '--simulate', '--dump-single-json', '--format-sort', 'lang',
             '--format', FORMAT, '--paths', str(METADATA_PATH), '-o', OUTPUT_TEMPLATE, '--', url]
 
@@ -204,7 +213,8 @@ def write_sidecars(raw, movies):
     # The signed sources and all metadata stay on stdin when yt-dlp reuses them.
     try:
         subprocess.run(
-            ['yt-dlp', '--no-warnings', '--skip-download', '--no-simulate',
+            ['yt-dlp', *(['--ignore-config'] if TWITCH_FORMAT else []),
+             '--no-warnings', '--skip-download', '--no-simulate',
              '--write-thumbnail', '--convert-thumbnails', 'jpg',
              '--write-subs', '--sub-langs', 'fr', '--sub-format', 'vtt',
              '--format-sort', 'lang', '--format', FORMAT, '--paths', str(movies),
@@ -236,7 +246,7 @@ def main():
     download = downloads[0] if downloads else info
     filename = download.get('filepath') or download.get('filename') or download.get('_filename')
     if not filename:
-        raise ValueError('YouTube n’a pas fourni de destination vidéo exploitable.')
+        raise ValueError('La source n’a pas fourni de destination vidéo exploitable.')
     relative = Path(filename)
     if relative.is_absolute():
         relative = relative.relative_to(METADATA_PATH)

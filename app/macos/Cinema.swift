@@ -24,13 +24,53 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         guard acquireInstanceLock() else {
-            if let identifier = Bundle.main.bundleIdentifier {
-                NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
-                    .first { $0.processIdentifier != getpid() }?.activate()
-            }
+            handleRunningCopy()
+            return
+        }
+        startApplication()
+    }
+
+    private func handleRunningCopy() {
+        let copy = Bundle.main.bundleURL
+        let instances = NSRunningApplication.runningApplications(withBundleIdentifier: AppDeployment.identifier)
+            .filter { $0.processIdentifier != getpid() && !$0.isTerminated }
+        guard instances.count == 1, let running = instances.first, AppDeployment.bundled,
+              AppDeployment.canOfferInstallation(for: copy, manual: false),
+              AppDeployment.offer(for: copy, includeInstalledCopy: false) != nil else {
+            instances.first?.activate()
             NSApp.terminate(nil)
             return
         }
+        let alert = NSAlert()
+        alert.messageText = "Fauteuil est déjà ouvert"
+        alert.informativeText = "Quitte la copie en cours pour installer cette version. Ta position de lecture sera conservée."
+        alert.addButton(withTitle: "Quitter et continuer")
+        alert.addButton(withTitle: "Garder Fauteuil ouvert").keyEquivalent = "\u{1b}"
+        guard alert.runModal() == .alertFirstButtonReturn else {
+            running.activate()
+            NSApp.terminate(nil)
+            return
+        }
+        _ = running.terminate()
+        Task {
+            let deadline = ContinuousClock.now + .seconds(15)
+            repeat {
+                if acquireInstanceLock() {
+                    startApplication()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(150))
+            } while ContinuousClock.now < deadline
+            let failure = NSAlert()
+            failure.messageText = "Fauteuil est toujours ouvert"
+            failure.informativeText = "Quitte Fauteuil depuis son menu, puis ouvre la nouvelle version."
+            failure.addButton(withTitle: "OK")
+            _ = failure.runModal()
+            NSApp.terminate(nil)
+        }
+    }
+
+    private func startApplication() {
         model.playback.mediaControls = PlayerMediaControls(playback: model.playback)
         atmosphere.advanceCalendar(forceIcon: true)
         EpisodeAlertCenter.systemCenter?.delegate = self

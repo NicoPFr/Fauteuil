@@ -10,6 +10,7 @@ Fauteuil brings local movies, TV episodes and YouTube playlists into a personal 
 
 - Add local video files in place and group episodes into seasons.
 - Import a public YouTube playlist by URL. Connect your own Google OAuth client to browse subscriptions and personal playlists.
+- Paste a public Twitch replay URL into search to open its details, play it, or keep it offline.
 - Start watching supported videos during download. Fauteuil falls back to a temporary local copy if progressive playback fails.
 - Resume playback, continue to the next episode and choose which titles to keep offline.
 

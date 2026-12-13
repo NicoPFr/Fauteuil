@@ -100,6 +100,9 @@ def initialize():
         c.execute(
             "create table if not exists pending_playback_cleanup(id text,path text,primary key(id,path))"
         )
+        c.execute(
+            "create table if not exists twitch_replays(id text primary key, metadata text not null)"
+        )
         if "kept" not in {
             row[1] for row in c.execute("pragma table_info(temporary_downloads)")
         }:

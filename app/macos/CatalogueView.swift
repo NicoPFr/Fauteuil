@@ -292,7 +292,8 @@ struct CatalogueView: View {
                 searchFocused = false
                 model.search()
             } label: {
-                Label("Chercher sur YouTube", systemImage: "magnifyingglass")
+                Label(URLComponents(string: model.query.trimmingCharacters(in: .whitespacesAndNewlines))?.host != nil
+                      ? "Ouvrir le lien" : "Chercher sur YouTube", systemImage: "magnifyingglass")
                     .frame(maxWidth: .infinity, alignment: .leading).padding(8)
                     .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain)
@@ -309,11 +310,11 @@ struct CatalogueView: View {
                 Image(systemName: "magnifyingglass").font(.system(size: 13, weight: .medium))
             }
             .buttonStyle(.plain).help("Rechercher").accessibilityLabel("Rechercher")
-            TextField("Titre ou lien YouTube", text: $model.query)
+            TextField("Titre ou lien vidéo", text: $model.query)
                 .textFieldStyle(.plain)
                 .focused($searchFocused)
                 .onSubmit { searchFocused = false; model.search() }
-                .accessibilityLabel("Titre ou lien YouTube")
+                .accessibilityLabel("Titre ou lien vidéo YouTube ou Twitch")
             if !model.query.isEmpty {
                 Button {
                     model.query = ""

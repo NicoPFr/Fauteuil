@@ -2,7 +2,7 @@
 
 # Fauteuil — Médiathèque et lecteur vidéo pour macOS
 
-Fauteuil rassemble **tes vidéos locales et tes playlists YouTube** dans une médiathèque personnelle sur Mac. Regarde tes vidéos dans l’application, reprends au dernier arrêt et garde une sélection pour le hors ligne.
+Fauteuil rassemble **tes vidéos locales, tes playlists YouTube et tes replays Twitch** dans une médiathèque personnelle sur Mac. Regarde tes vidéos dans l’application, reprends au dernier arrêt et garde une sélection pour le hors ligne.
 
 [**Télécharger Fauteuil pour macOS**](https://github.com/NicoPFr/Fauteuil/releases/latest) · [Site de Fauteuil](https://nicopfr.github.io/Fauteuil/) · [Guide Google](docs/CONFIGURER_GOOGLE.md) · [English](docs/README.en.md)
 
@@ -16,6 +16,7 @@ Fauteuil rassemble **tes vidéos locales et tes playlists YouTube** dans une mé
 | --- | --- |
 | **Organiser ta médiathèque** | Ajoute tes films et épisodes depuis leur emplacement. Fauteuil regroupe les séries par saison et ordonne les épisodes. |
 | **Suivre une playlist YouTube** | Colle le lien d’une playlist publique. Configure Google si tu veux retrouver tes abonnements et tes playlists personnelles. Les Shorts et les vidéos de trois minutes ou moins sont écartés des résultats. |
+| **Regarder un replay Twitch** | Colle un lien `twitch.tv/videos/…` dans la recherche. La fiche du replay public s’ouvre avec les boutons **Lire** et **Garder hors ligne**. |
 | **Regarder tout de suite** | Quand le format le permet, la lecture commence pendant le téléchargement. En cas d’échec, Fauteuil prépare une copie temporaire. |
 | **Reprendre ou enchaîner** | Reprends à la dernière position. Le lecteur propose l’épisode suivant après cinq secondes, ou d’autres titres à la fin de la série. |
 | **Préparer une sélection hors ligne** | Conserve des titres ou une sélection. Fauteuil nettoie les copies temporaires après visionnage et laisse les fichiers personnels à leur emplacement. |

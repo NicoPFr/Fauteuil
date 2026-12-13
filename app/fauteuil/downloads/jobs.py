@@ -15,11 +15,12 @@ import threading
 import time
 
 from fauteuil import config
+from fauteuil.catalogue.twitch import TWITCH_REPLAY_FORMAT, replay_error, replay_url
 from fauteuil.downloads.cleanup import mark_job, retry_playback_cleanup
 from fauteuil.downloads.state import registry
 from fauteuil.downloads.startup import write_prepared_info
 from fauteuil.media.index import managed_downloads, playback_source
-from fauteuil.media.library import local_youtube_file
+from fauteuil.media.library import local_source_file
 from fauteuil.media.progress import record_progress as save_playback_progress
 from fauteuil.storage.database import connect, db
 from fauteuil.youtube.links import (
@@ -182,7 +183,8 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
             ).rowcount
         if pinned:
             return dict(playback_source(cached["path"]), kept=True, local=False)
-    state = db(
+    twitch_url = replay_url(video_id)
+    state = [] if twitch_url else db(
         "select youtube_state from video_synopses where id=? and fetched_at>?",
         (video_id, time.time() - YOUTUBE_STATE_TTL),
     )
@@ -228,17 +230,20 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
             YT_CINEMA_PROGRESS="1",
             YT_CINEMA_RESERVE_BYTES=str(MIN_DOWNLOAD_FREE_BYTES),
         )
+        if twitch_url:
+            environment["YT_CINEMA_TWITCH_FORMAT"] = TWITCH_REPLAY_FORMAT
         if progressive:
             environment["YT_CINEMA_STREAM"] = "1"
-            if player_job:
+            if player_job and not twitch_url:
                 write_prepared_info(video_id, stage)
         command = [
             str(config.DOWNLOADER_SCRIPT),
             "--no-archive",
             "--fr-subs",
-            "https://www.youtube.com/watch?v=" + video_id,
+            twitch_url or "https://www.youtube.com/watch?v=" + video_id,
         ]
-        deadline = time.monotonic() + config.DOWNLOAD_TIMEOUT
+        timeout = config.TWITCH_DOWNLOAD_TIMEOUT if twitch_url else config.DOWNLOAD_TIMEOUT
+        deadline = time.monotonic() + timeout
         attempts = 0
         while attempts < 2:
             attempts += 1
@@ -262,7 +267,7 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
             return_code, stderr = result
             if return_code == 0:
                 break
-            if youtube_login_required(stderr):
+            if not twitch_url and youtube_login_required(stderr):
                 return {
                     "ok": False,
                     "error": YOUTUBE_LOGIN_MESSAGE,
@@ -299,6 +304,8 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
                     "ok": False,
                     "error": "Le téléchargement s’est arrêté faute d’espace disque disponible.",
                 }
+            if twitch_url:
+                return {"ok": False, "error": replay_error(stderr)}
             if "HTTP Error 403" in stderr:
                 return {
                     "ok": False,
@@ -330,6 +337,8 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
                 )
             except OSError:
                 log = ""
+            if twitch_url:
+                return {"ok": False, "error": "Le replay Twitch n’est pas encore disponible."}
             if "does not pass filter (live_status" in log:
                 return {
                     "ok": False,
@@ -369,7 +378,7 @@ def prepare_download(video_id, keep=False, cancel=None, progressive=False):
 def run_download(video_id, keep=False, cancel=None, progressive=False):
     if download_interrupted(cancel):
         return {"ok": False, "error": "Téléchargement interrompu."}
-    local = local_youtube_file(video_id)
+    local = local_source_file(video_id)
     if local is not None:
         return dict(playback_source(local), id="local:" + str(local))
     with registry.lock:
@@ -417,9 +426,9 @@ def run_download(video_id, keep=False, cancel=None, progressive=False):
         retry_playback_cleanup(video_id)
 
 
-def progressive_source(video_id, start=0, wait_for_file=False):
+def progressive_source(video_id, start=0, wait_for_file=False, ready_only=False):
     """Join an existing job and return a playable HLS source or the finished MP4."""
-    local = local_youtube_file(video_id)
+    local = local_source_file(video_id)
     if local is not None:
         return dict(playback_source(local), id="local:" + str(local))
     cached = next(managed_downloads(video_id), None)
@@ -427,6 +436,8 @@ def progressive_source(video_id, start=0, wait_for_file=False):
         return dict(
             playback_source(cached["path"], temporary=not cached["kept"]), local=False
         )
+    if ready_only:
+        return None
     with registry.lock:
         job = registry.playback.get(video_id)
         if job is None or job["event"].is_set():

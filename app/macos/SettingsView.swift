@@ -256,6 +256,8 @@ struct PlayerScreen: View {
         if let error = playback.error {
             VStack(spacing: 14) {
                 Text(error).multilineTextAlignment(.center)
+                Button("Réessayer") { model.play(video, from: playback.position, playlist: playback.playlistID, fromEnd: true) }
+                    .buttonStyle(CinemaButtonStyle(prominent: true))
                 Button("Revenir à la fiche") { Task { await model.closePlayer() } }
                     .buttonStyle(CinemaButtonStyle(prominent: false))
             }

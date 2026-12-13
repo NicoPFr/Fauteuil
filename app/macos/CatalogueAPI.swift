@@ -51,6 +51,8 @@ struct Video: Decodable, Identifiable {
     let notice: String?
 
     var offline: Bool { local == true || downloaded == true }
+    var isTwitchReplay: Bool { (sourceId ?? id).hasPrefix("twitch:") }
+    var transferTimeout: TimeInterval { isTwitchReplay ? 14_420 : 1_820 }
     var started: Bool { (progress?.current ?? 0) > 5 }
     var viewingState: VideoViewingState? {
         if started && (lastWatchedAt == 0 || (progress?.updated ?? 0) > lastWatchedAt) { return .inProgress }
@@ -164,7 +166,7 @@ struct CatalogueAPI {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.timeoutIntervalForRequest = 35
-        configuration.timeoutIntervalForResource = 1_850
+        configuration.timeoutIntervalForResource = 14_450
         session = URLSession(configuration: configuration)
     }
 

@@ -14,6 +14,7 @@ from collections import defaultdict
 
 from fauteuil import config
 from fauteuil.catalogue.series import normalized
+from fauteuil.catalogue.twitch import TWITCH_ID, twitch_link
 from fauteuil.media.native_scan import media_files
 from fauteuil.storage.database import connect, db
 from fauteuil.storage.files import regular_file_size
@@ -104,6 +105,10 @@ def embedded_youtube_id(tags):
     return youtube_link(tags.get("comment", ""))[0]
 
 
+def embedded_source_id(tags):
+    return embedded_youtube_id(tags) or twitch_link(tags.get("comment", ""))[0]
+
+
 def source_title_index(items):
     index = defaultdict(list)
     for video in items:
@@ -113,7 +118,7 @@ def source_title_index(items):
 
 def local_source_id(path, metadata, titles):
     tags = metadata["tags"]
-    if source := embedded_youtube_id(tags):
+    if source := embedded_source_id(tags):
         return source
     artist = normalized(tags.get("artist"))
     duration = metadata["duration"]
@@ -134,7 +139,7 @@ def local_youtube_file(video_id):
     for path, _, _ in local_catalogue():
         metadata = video_metadata(path)
         tags = metadata["tags"]
-        source = embedded_youtube_id(tags)
+        source = embedded_source_id(tags)
         if source == video_id:
             return path
         if source or not tags.get("artist") or not metadata["duration"]:
@@ -149,6 +154,16 @@ def local_youtube_file(video_id):
         if matched is None and local_source_id(path, metadata, titles) == video_id:
             matched = path
     return matched
+
+
+def local_source_file(video_id):
+    if not TWITCH_ID.fullmatch(video_id):
+        return local_youtube_file(video_id)
+    return next(
+        (path for path, _, _ in local_catalogue()
+         if twitch_link(video_metadata(path)["tags"].get("comment", ""))[0] == video_id),
+        None,
+    )
 
 
 def natural_key(value):
