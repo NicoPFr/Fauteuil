@@ -6,9 +6,11 @@ import SwiftUI
 @main
 @MainActor
 struct NativeSmoke {
+    private static let hostedCI = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
+
     static func main() {
         let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
+        app.setActivationPolicy(hostedCI ? .accessory : .prohibited)
         Task {
             do {
                 if CommandLine.arguments.contains("--twitch-only") {
@@ -537,7 +539,9 @@ struct NativeSmoke {
             else { return false }
             return PlayerKeyboard.handle(event, in: window, model: model)
         }
-        // Keep the test window off screen. The same hosting view is built by the installed application.
+        // SwiftUI needs a displayed window for appearance tasks on the hosted runner.
+        // Local runs stay off screen so they can be run on a working Mac.
+        if hostedCI { window.orderFrontRegardless() }
         window.layoutIfNeeded()
         await model.reload()
         try verifySubscriptionCatalogue()
@@ -600,14 +604,21 @@ struct NativeSmoke {
             window.layoutIfNeeded()
             return videoSurface(in: view) { $0.videoLayer.player !== model.playback.player }?.videoLayer.player
         }
-        try await until("Le générique ne se lance pas pendant l’attente.") {
-            guard let intro = introPlayer() else { return false }
-            return intro.timeControlStatus == .playing || intro.currentTime().seconds > 0.1
-        }
-        guard let intro = introPlayer() else { throw CatalogueAPI.Failure(text: "Générique introuvable.") }
-        try require(intro.isMuted && model.openingVideo != nil, "Le générique doit être silencieux et réservé à l’attente.")
-        try await until("Le générique doit s’arrêter à sa dernière image si l’attente se prolonge.") {
-            intro.currentTime().seconds > 2.3 && intro.rate == 0
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var intro: AVPlayer?
+        if !reduceMotion {
+            try require(Bundle.main.url(forResource: "ouverture-fauteuil", withExtension: "mp4") != nil,
+                        "Le générique est absent des ressources du bundle de test.")
+            try await until("Le générique ne se lance pas pendant l’attente.") {
+                guard let player = introPlayer() else { return false }
+                return player.timeControlStatus == .playing || player.currentTime().seconds > 0.1
+            }
+            guard let player = introPlayer() else { throw CatalogueAPI.Failure(text: "Générique introuvable.") }
+            intro = player
+            try require(player.isMuted && model.openingVideo != nil, "Le générique doit être silencieux et réservé à l’attente.")
+            try await until("Le générique doit s’arrêter à sa dernière image si l’attente se prolonge.") {
+                player.currentTime().seconds > 2.3 && player.rate == 0
+            }
         }
         let _: APIReply = try await api.post("api/native-smoke/continue", body: ["start": 7])
         try await until("AVKit n’a pas lu le fichier local à la position demandée.") {
@@ -620,7 +631,7 @@ struct NativeSmoke {
         try require(model.openingVideo == nil && model.playback.hasStarted,
                     "Le générique doit disparaître au début de la lecture.")
         try await until("Le générique doit libérer son lecteur après le démarrage du film.") {
-            introPlayer() == nil && intro.currentItem == nil
+            introPlayer() == nil && intro?.currentItem == nil
         }
         try await until("Le fichier de sous-titres n’est pas disponible.") { model.playback.hasSidecar }
         model.playback.toggleSubtitles()
@@ -686,7 +697,9 @@ struct NativeSmoke {
         let refreshed: Video = try await api.get("api/details", query: ["id": video.id])
         try require((refreshed.progress?.current ?? 0) >= 11, "La position AVKit n’a pas été enregistrée.")
         model.play(video, from: 8)
-        try await until("Le générique ne se lance pas à la seconde ouverture.") { introPlayer() != nil }
+        if !reduceMotion {
+            try await until("Le générique ne se lance pas à la seconde ouverture.") { introPlayer() != nil }
+        }
         let cancelledIntro = introPlayer()
         await model.closePlayer()
         let _: APIReply = try await api.post("api/native-smoke/continue", body: ["start": 8])
