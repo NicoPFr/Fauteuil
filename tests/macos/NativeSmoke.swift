@@ -601,13 +601,15 @@ struct NativeSmoke {
             return videoSurface(in: view) { $0.videoLayer.player !== model.playback.player }?.videoLayer.player
         }
         try await until("Le générique ne se lance pas pendant l’attente.") {
-            introPlayer()?.timeControlStatus == .playing
+            guard let intro = introPlayer() else { return false }
+            return intro.timeControlStatus == .playing || intro.currentTime().seconds > 0.1
         }
         guard let intro = introPlayer() else { throw CatalogueAPI.Failure(text: "Générique introuvable.") }
         try require(intro.isMuted && model.openingVideo != nil, "Le générique doit être silencieux et réservé à l’attente.")
         try await until("Le générique doit s’arrêter à sa dernière image si l’attente se prolonge.") {
             intro.currentTime().seconds > 2.3 && intro.rate == 0
         }
+        let _: APIReply = try await api.post("api/native-smoke/continue", body: ["start": 7])
         try await until("AVKit n’a pas lu le fichier local à la position demandée.") {
             model.playback.player.currentTime().seconds > 7.1 || model.failure != nil || model.playback.error != nil
         }
@@ -687,6 +689,7 @@ struct NativeSmoke {
         try await until("Le générique ne se lance pas à la seconde ouverture.") { introPlayer() != nil }
         let cancelledIntro = introPlayer()
         await model.closePlayer()
+        let _: APIReply = try await api.post("api/native-smoke/continue", body: ["start": 8])
         try await until("Le retour à la fiche doit libérer le générique.") {
             introPlayer() == nil && cancelledIntro?.currentItem == nil
         }
