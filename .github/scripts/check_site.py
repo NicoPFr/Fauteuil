@@ -19,6 +19,7 @@ NS = {"s": "http://www.sitemaps.org/schemas/sitemap/0.9", "x": "http://www.w3.or
 IMAGE = "http://www.google.com/schemas/sitemap-image/1.1"
 ATOM = "http://www.w3.org/2005/Atom"
 MAX_ASSET_BYTES = 160 * 1024
+MAX_SHARE_IMAGE_BYTES = 64 * 1024
 
 
 class Page(HTMLParser):
@@ -100,11 +101,22 @@ def check(live):
     page404 = Page((ROOT / "404.html").read_text(encoding="utf-8"))
     require(any("noindex" in meta["content"] for meta in page404.select("meta", name="robots")),
             "404.html", "error page should be excluded from indexing")
-    blocks = [item for item in (ROOT / "assets").iterdir() if item.is_file()]
+    # Link previews are fetched by social crawlers, outside the page's media budget.
+    share_only = set()
+    for url, page in pages.items():
+        for tag in page.select("meta", property="og:image"):
+            target = tag.get("content", "")
+            require(target.startswith(SITE + "assets/"), url, "invalid share image URL")
+            image = local_target(target)
+            require(image.is_file(), url, "missing share image")
+            if target not in assets:
+                require(image.stat().st_size <= MAX_SHARE_IMAGE_BYTES, url, "share image too large")
+                share_only.add(image)
+    blocks = [item for item in (ROOT / "assets").iterdir() if item.is_file() and item not in share_only]
     size = sum(file.stat().st_size for file in blocks)
     require(size <= MAX_ASSET_BYTES, "assets", f"asset budget exceeded ({size} bytes)")
     if live:
-        for url in sorted(assets):
+        for url in sorted(assets | {SITE + file.relative_to(ROOT).as_posix() for file in share_only}):
             subprocess.run(["curl", "-qfsS", "--max-time", "20", "-o", "/dev/null", url], check=True)
     print(f"{len(pages)} pages, {len(assets)} linked assets and a {size:,}-byte asset budget verified.")
 

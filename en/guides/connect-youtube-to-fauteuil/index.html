@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Connect YouTube and your Google account to Fauteuil</title>
-  <meta name="description" content="Set up YouTube Data API and a desktop OAuth client to view your own YouTube subscriptions and playlists in Fauteuil on Mac.">
+  <meta name="description" content="Connect your Google account in Fauteuil to see your YouTube subscriptions and personal playlists on Mac.">
   <link rel="canonical" href="https://nicopfr.github.io/Fauteuil/en/guides/connect-youtube-to-fauteuil/">
   <link rel="alternate" hreflang="fr" href="https://nicopfr.github.io/Fauteuil/guides/connecter-youtube-a-fauteuil/">
   <link rel="alternate" hreflang="en" href="https://nicopfr.github.io/Fauteuil/en/guides/connect-youtube-to-fauteuil/">
@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="https://nicopfr.github.io/Fauteuil/assets/site.css">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Connect YouTube and your Google account to Fauteuil">
-  <meta property="og:description" content="Set up YouTube Data API and a desktop OAuth client to view your own YouTube subscriptions and playlists in Fauteuil on Mac.">
+  <meta property="og:description" content="Connect your Google account in Fauteuil to see your YouTube subscriptions and personal playlists on Mac.">
   <meta property="og:url" content="https://nicopfr.github.io/Fauteuil/en/guides/connect-youtube-to-fauteuil/">
   <meta property="og:image" content="https://nicopfr.github.io/Fauteuil/assets/bibliotheque.jpg">
   <meta property="og:image:width" content="1265">
@@ -48,13 +48,21 @@
     <div class="links"><a href="https://github.com/NicoPFr/Fauteuil">GitHub</a><a href="https://nicopfr.github.io/Fauteuil/guides/connecter-youtube-a-fauteuil/" lang="fr" hreflang="fr">Français</a></div>
   </nav></header>
   <main class="wrap guide">
-    <div class="hero"><h1>Connect YouTube and your Google account to Fauteuil</h1><p>Set up YouTube Data API and a desktop OAuth client to view your own YouTube subscriptions and playlists in Fauteuil on Mac.</p></div>
+    <div class="hero"><h1>Connect YouTube and your Google account to Fauteuil</h1><p>Connect your Google account in Fauteuil to see your YouTube subscriptions and personal playlists on Mac.</p></div>
     <article class="steps">
 <h2>When you need a Google account</h2>
 <p>Connect Google to see subscriptions and playlists from your account. Local videos and public playlist URLs work without account setup. Fauteuil uses the subscriptions exposed by the API. It does not reproduce YouTube’s personalized home feed.</p>
-<h2>Enable YouTube Data API</h2>
+<h2>Sign in from Fauteuil</h2>
+<ol>
+  <li>Open <strong>Abonnements</strong> and choose <strong>Continuer avec Google</strong>.</li>
+  <li>Choose your Google account and grant read-only access to YouTube.</li>
+  <li>Return to Fauteuil. Your subscriptions refresh when sign-in completes.</li>
+</ol>
+<h2>Configure a development build</h2>
+<p>Use these steps if your build shows <strong>Choisir le fichier Google</strong>. If you see <strong>Continuer avec Google</strong>, follow the sign-in steps above.</p>
+<h3>Enable YouTube Data API</h3>
 <p>Open <strong>Compte Google</strong> in Fauteuil and choose <strong>Ouvrir YouTube Data API</strong>. Select or create a Google Cloud project and enable the API.</p>
-<h2>Create your desktop OAuth client</h2>
+<h3>Create your desktop OAuth client</h3>
 <ol>
   <li>Choose <strong>Configurer Fauteuil</strong>, name the app and select the <strong>External</strong> audience.</li>
   <li>Add the Google account you will use to the test users listed under <strong>Audience</strong>.</li>

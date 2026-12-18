@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Connecter YouTube et son compte Google à Fauteuil</title>
-  <meta name="description" content="Configure YouTube Data API et le client OAuth de Fauteuil pour retrouver les abonnements et playlists de ton compte sur Mac.">
+  <meta name="description" content="Connecte ton compte Google dans Fauteuil pour retrouver tes abonnements et tes playlists YouTube sur Mac.">
   <link rel="canonical" href="https://nicopfr.github.io/Fauteuil/guides/connecter-youtube-a-fauteuil/">
   <link rel="alternate" hreflang="fr" href="https://nicopfr.github.io/Fauteuil/guides/connecter-youtube-a-fauteuil/">
   <link rel="alternate" hreflang="en" href="https://nicopfr.github.io/Fauteuil/en/guides/connect-youtube-to-fauteuil/">
@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="https://nicopfr.github.io/Fauteuil/assets/site.css">
   <meta property="og:type" content="article">
   <meta property="og:title" content="Connecter YouTube et son compte Google à Fauteuil">
-  <meta property="og:description" content="Configure YouTube Data API et le client OAuth de Fauteuil pour retrouver les abonnements et playlists de ton compte sur Mac.">
+  <meta property="og:description" content="Connecte ton compte Google dans Fauteuil pour retrouver tes abonnements et tes playlists YouTube sur Mac.">
   <meta property="og:url" content="https://nicopfr.github.io/Fauteuil/guides/connecter-youtube-a-fauteuil/">
   <meta property="og:image" content="https://nicopfr.github.io/Fauteuil/assets/bibliotheque.jpg">
   <meta property="og:image:width" content="1265">
@@ -48,13 +48,21 @@
     <div class="links"><a href="https://github.com/NicoPFr/Fauteuil">GitHub</a><a href="https://nicopfr.github.io/Fauteuil/en/guides/connect-youtube-to-fauteuil/" lang="en" hreflang="en">English</a></div>
   </nav></header>
   <main class="wrap guide">
-    <div class="hero"><h1>Connecter YouTube et son compte Google à Fauteuil</h1><p>Configure YouTube Data API et le client OAuth de Fauteuil pour retrouver les abonnements et playlists de ton compte sur Mac.</p></div>
+    <div class="hero"><h1>Connecter YouTube et son compte Google à Fauteuil</h1><p>Connecte ton compte Google dans Fauteuil pour retrouver tes abonnements et tes playlists YouTube sur Mac.</p></div>
     <article class="steps">
 <h2>Quand connecter un compte Google</h2>
 <p>Connecte Google pour retrouver les abonnements et les playlists de ton compte. Tu peux lire tes vidéos locales et ajouter une playlist YouTube publique par son lien sans configurer de compte. La synchronisation récupère les abonnements. Elle ne reprend pas l’accueil personnalisé de YouTube.</p>
-<h2>Activer YouTube Data API</h2>
+<h2>Se connecter depuis Fauteuil</h2>
+<ol>
+  <li>Ouvre <strong>Abonnements</strong> puis choisis <strong>Continuer avec Google</strong>.</li>
+  <li>Sélectionne ton compte dans la fenêtre Google et confirme l’accès en lecture seule à YouTube.</li>
+  <li>Reviens dans Fauteuil. Les abonnements s’actualisent à la fin de la connexion.</li>
+</ol>
+<h2>Configurer une édition de développement</h2>
+<p>Cette configuration est prévue pour les builds qui affichent <strong>Choisir le fichier Google</strong>. Avec le bouton <strong>Continuer avec Google</strong>, utilise le parcours ci-dessus.</p>
+<h3>Activer YouTube Data API</h3>
 <p>Dans Fauteuil, ouvre <strong>Compte Google</strong>, puis clique sur <strong>Ouvrir YouTube Data API</strong>. Crée ou sélectionne ton projet dans Google Cloud et active l’API.</p>
-<h2>Créer le fichier de connexion</h2>
+<h3>Créer le fichier de connexion</h3>
 <ol>
   <li>Depuis Fauteuil, ouvre <strong>Configurer Fauteuil</strong>. Donne un nom à l’application et choisis l’audience <strong>Externe</strong>.</li>
   <li>Dans <strong>Audience</strong>, ajoute à la liste des utilisateurs test le compte qui servira à lire tes abonnements.</li>
