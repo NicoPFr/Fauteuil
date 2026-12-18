@@ -4,9 +4,11 @@
 
 Fauteuil rassemble **tes vidéos locales, tes playlists YouTube et tes replays Twitch** dans une médiathèque personnelle sur Mac. Regarde tes vidéos dans l’application, reprends au dernier arrêt et garde une sélection pour le hors ligne.
 
-[**Télécharger Fauteuil pour macOS**](https://github.com/NicoPFr/Fauteuil/releases/latest) · [Site de Fauteuil](https://nicopfr.github.io/Fauteuil/) · [Guide Google](docs/CONFIGURER_GOOGLE.md) · [English](docs/README.en.md)
+[**Télécharger · Apple Silicon**](https://github.com/NicoPFr/Fauteuil/releases/latest/download/Fauteuil-macOS-Apple-Silicon.zip) · [**Télécharger · Intel**](https://github.com/NicoPFr/Fauteuil/releases/latest/download/Fauteuil-macOS-Intel.zip)
 
-> **macOS 13 ou ultérieur**, Apple Silicon et Intel. La lecture de fichiers locaux est disponible sans compte Google.
+macOS 13 ou ultérieur. Dans ** → À propos de ce Mac**, choisis Apple Silicon si ton Mac affiche **Puce Apple**, ou Intel s’il affiche **Processeur Intel**. Tu peux lire tes fichiers locaux sans compte Google.
+
+[Site de Fauteuil](https://nicopfr.github.io/Fauteuil/) · [Dernière version](https://github.com/NicoPFr/Fauteuil/releases/latest) · [English](docs/README.en.md)
 
 ![Accueil de la médiathèque vidéo Fauteuil sur macOS, avec des séries et des films fictifs](docs/assets/home.jpg)
 
@@ -15,7 +17,7 @@ Fauteuil rassemble **tes vidéos locales, tes playlists YouTube et tes replays T
 | Tu veux… | Dans Fauteuil |
 | --- | --- |
 | **Organiser ta médiathèque** | Ajoute tes films et épisodes depuis leur emplacement. Fauteuil regroupe les séries par saison et ordonne les épisodes. |
-| **Suivre une playlist YouTube** | Colle le lien d’une playlist publique. Configure Google si tu veux retrouver tes abonnements et tes playlists personnelles. Les Shorts et les vidéos de trois minutes ou moins sont écartés des résultats. |
+| **Suivre une playlist YouTube** | Colle le lien d’une playlist publique. Connecte ton compte Google pour retrouver tes abonnements et tes playlists personnelles. Les Shorts et les vidéos de trois minutes ou moins sont écartés des résultats. |
 | **Regarder un replay Twitch** | Colle un lien `twitch.tv/videos/…` dans la recherche. La fiche du replay public s’ouvre avec les boutons **Lire** et **Garder hors ligne**. |
 | **Regarder tout de suite** | Quand le format le permet, la lecture commence pendant le téléchargement. En cas d’échec, Fauteuil prépare une copie temporaire. |
 | **Reprendre ou enchaîner** | Reprends à la dernière position. Le lecteur propose l’épisode suivant après cinq secondes, ou d’autres titres à la fin de la série. |
@@ -27,13 +29,13 @@ Dans le lecteur, **Espace** met en pause ou reprend, **← / →** sautent dix s
 
 *Les deux captures utilisent une bibliothèque de démonstration.*
 
-[Organiser ses films et séries sur Mac](https://nicopfr.github.io/Fauteuil/guides/organiser-videos-locales-sur-mac/) · [Regarder des playlists YouTube hors ligne sur Mac](https://nicopfr.github.io/Fauteuil/guides/playlists-youtube-hors-ligne-sur-mac/)
+[Organiser ses films et séries sur Mac](https://nicopfr.github.io/Fauteuil/guides/organiser-videos-locales-sur-mac/) · [Regarder des playlists YouTube hors ligne sur Mac](https://nicopfr.github.io/Fauteuil/guides/playlists-youtube-hors-ligne-sur-mac/) · [Revoir un replay Twitch sur Mac](https://nicopfr.github.io/Fauteuil/guides/replays-twitch-hors-ligne-sur-mac/)
 
 ## Installation sur Mac
 
 Le guide détaille le choix de la version macOS, la mise à jour et le premier test de lecture. [Installer et mettre à jour Fauteuil](https://nicopfr.github.io/Fauteuil/guides/installer-sur-mac/)
 
-1. Télécharge **Fauteuil-macOS-Intel.zip** ou **Fauteuil-macOS-Apple-Silicon.zip** selon ton Mac. [Dernière release](https://github.com/NicoPFr/Fauteuil/releases/latest)
+1. Télécharge l’archive [Apple Silicon](https://github.com/NicoPFr/Fauteuil/releases/latest/download/Fauteuil-macOS-Apple-Silicon.zip) ou [Intel](https://github.com/NicoPFr/Fauteuil/releases/latest/download/Fauteuil-macOS-Intel.zip) selon ton Mac.
 2. Décompresse l’archive, quitte l’ancienne application et déplace **Fauteuil.app** dans Applications. Choisis **Remplacer** si macOS te le propose. Tes vidéos et réglages sont conservés.
 3. Ouvre Fauteuil. Les [outils de lecture et de téléchargement](docs/RUNTIME.md) sont inclus dans l’application. Utilise **Bibliothèque → Ajouter des vidéos** pour tes fichiers personnels.
 

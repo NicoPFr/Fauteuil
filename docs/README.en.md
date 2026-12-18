@@ -1,20 +1,24 @@
 # Fauteuil — Local video library and offline player for macOS
 
-Fauteuil brings local movies, TV episodes and YouTube playlists into a personal media library on your Mac. Watch in the built-in player, resume where you left off and keep selected videos for offline playback.
+Fauteuil brings local videos, YouTube playlists and public Twitch replays into a personal media library on your Mac. Watch in the built-in player, resume where you left off and keep selected videos for offline playback.
 
-[**Download Fauteuil for macOS**](https://github.com/NicoPFr/Fauteuil/releases/latest) · [Fauteuil website](https://nicopfr.github.io/Fauteuil/en/) · [Documentation en français](../README.md)
+[**Download · Apple Silicon**](https://github.com/NicoPFr/Fauteuil/releases/latest/download/Fauteuil-macOS-Apple-Silicon.zip) · [**Download · Intel**](https://github.com/NicoPFr/Fauteuil/releases/latest/download/Fauteuil-macOS-Intel.zip)
+
+macOS 13 or later. Open ** → About This Mac**. Choose Apple Silicon if your Mac shows an Apple chip, or Intel if it shows an Intel processor. You can play local files without a Google account.
+
+[Fauteuil website](https://nicopfr.github.io/Fauteuil/en/) · [Latest release](https://github.com/NicoPFr/Fauteuil/releases/latest) · [Documentation en français](../README.md)
 
 ![Fauteuil’s macOS video library with fictional movies and series](assets/home.jpg)
 
 ## What you can do
 
 - Add local video files in place and group episodes into seasons.
-- Import a public YouTube playlist by URL. Connect your own Google OAuth client to browse subscriptions and personal playlists.
+- Import a public YouTube playlist by URL. Sign in with Google to browse your subscriptions and personal playlists.
 - Paste a public Twitch replay URL into search to open its details, play it, or keep it offline.
 - Start watching supported videos during download. Fauteuil falls back to a temporary local copy if progressive playback fails.
 - Resume playback, continue to the next episode and choose which titles to keep offline.
 
-[Organize local movies on Mac](https://nicopfr.github.io/Fauteuil/en/guides/organize-local-videos-on-mac/) · [Watch YouTube playlists offline on Mac](https://nicopfr.github.io/Fauteuil/en/guides/youtube-playlists-offline-on-mac/)
+[Organize local movies on Mac](https://nicopfr.github.io/Fauteuil/en/guides/organize-local-videos-on-mac/) · [Watch YouTube playlists offline on Mac](https://nicopfr.github.io/Fauteuil/en/guides/youtube-playlists-offline-on-mac/) · [Watch public Twitch replays on Mac](https://nicopfr.github.io/Fauteuil/en/guides/twitch-replays-offline-on-mac/)
 
 ## Install on a Mac
 
