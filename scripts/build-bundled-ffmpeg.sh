@@ -23,13 +23,13 @@ cd "$scratch/ffmpeg-$version"
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 export SDKROOT="$sdk"
 target="-arch $arch -isysroot $sdk -mmacosx-version-min=13.0"
-cross=()
-if [[ "$arch" != "$(uname -m)" ]]; then cross=(--enable-cross-compile); fi
-./configure --cc="$(xcrun --find clang)" --arch="$arch" --target-os=darwin \
-  "${cross[@]}" --extra-cflags="$target" --extra-ldflags="$target" \
-  --disable-autodetect --enable-securetransport --disable-doc --disable-ffplay \
-  --disable-avdevice --disable-x86asm --disable-debug --disable-encoders \
-  --enable-encoder=mjpeg,png,aac,h264_videotoolbox > "$scratch/configure.log" ||
+configure=(./configure --cc="$(xcrun --find clang)" --arch="$arch" --target-os=darwin
+  --extra-cflags="$target" --extra-ldflags="$target"
+  --disable-autodetect --enable-securetransport --disable-doc --disable-ffplay
+  --disable-avdevice --disable-x86asm --disable-debug --disable-encoders
+  --enable-encoder=mjpeg,png,aac,h264_videotoolbox)
+if [[ "$arch" != "$(uname -m)" ]]; then configure+=(--enable-cross-compile); fi
+"${configure[@]}" > "$scratch/configure.log" ||
   { cat "$scratch/configure.log"; tail -n 65 ffbuild/config.log; exit 1; }
 make -j"${FAUTEUIL_BUILD_JOBS:-4}" ffmpeg ffprobe > "$scratch/make.log" 2>&1 ||
   { tail -n 40 "$scratch/make.log"; exit 1; }
