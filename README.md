@@ -63,7 +63,7 @@ Apple n’a pas notarié la release. macOS peut demander une confirmation dans *
 
 ## Code et contribution
 
-L’interface utilise SwiftUI, AppKit et AVKit. Les services locaux utilisent Python et SQLite. Avec les outils en ligne de commande Xcode et Python 3.11 ou ultérieur, `make build` produit `build/Fauteuil.app`. `make universal` produit le bundle pour les deux architectures, et `make test` utilise Node.js pour les tests Web. La commande `python3 scripts/demo.py` présente une bibliothèque fictive sur le port 8767.
+L’interface utilise SwiftUI, AppKit et AVKit. Les services locaux de la version actuelle utilisent Python et SQLite. Avec les outils en ligne de commande Xcode et Python 3.11 ou ultérieur, `make build` produit `build/Fauteuil.app`. `make universal` produit le bundle pour les deux architectures. `make test` vérifie les services locaux et `make test-native` vérifie le parcours SwiftUI et AVKit.
 
 [Architecture](docs/ARCHITECTURE.md) · [Objectif produit](objectif.md) · [Contribuer](CONTRIBUTING.md) · [Kit de présentation](docs/press/README.md) · [Licence MIT](LICENSE)
 

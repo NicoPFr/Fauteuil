@@ -100,7 +100,7 @@ Lance `make test-native` sur macOS pour exercer les vues SwiftUI et le lecteur
 AVKit avec deux vidéos de test et une base temporaire. La fenêtre de test reste
 en arrière-plan. `make test` vérifie le service de téléchargement, la lecture
 progressive et la suppression avec des fichiers temporaires sur la boucle
-locale. La démo web historique reste disponible avec `python3 scripts/demo.py`.
+locale.
 
 Le [guide de contribution](../CONTRIBUTING.md) indique les commandes de
 compilation et les vérifications à joindre à une modification.

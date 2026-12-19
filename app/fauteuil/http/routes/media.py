@@ -155,7 +155,7 @@ class MediaRoutes:
             return self.send_stream(url.path)
         if url.path == "/api/media":
             return self.send_media(url.query)
-        return super().do_HEAD()
+        return self.send_error(404)
 
     def download_trip_status(self, url):
         return self.send_json(self.server.downloads.trip_status(active_profile()))

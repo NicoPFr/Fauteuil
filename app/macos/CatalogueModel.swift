@@ -104,6 +104,8 @@ final class CatalogueModel: ObservableObject {
     @Published var playing: Video?
     @Published private(set) var openingVideo: Video?
     @Published private(set) var offlineDownloadID: String?
+    @Published private(set) var offlineDownloadErrors: [String: String] = [:]
+    @Published private var offlineDownloadQueue: [Video] = []
     @Published var fullScreen = false
     @Published var fullScreenTransitioning = false
     @Published var loading = true
@@ -121,6 +123,7 @@ final class CatalogueModel: ObservableObject {
     private var recommendationTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var playTask: Task<Void, Never>?
+    private var offlineDownloadTask: Task<Void, Never>?
     private var hoverPreparation: Task<Void, Never>?
     private var hoveredVideoID: String?
     private var collectionTask: Task<Void, Never>?
@@ -130,8 +133,9 @@ final class CatalogueModel: ObservableObject {
     private var detailHistory: [Video] = []
     private var seriesOrigin: (video: Video, collection: CollectionPage?, history: [Video])?
 
-    var preparing: Bool { openingVideo != nil || offlineDownloadID != nil }
+    var preparing: Bool { openingVideo != nil }
     var playerVideo: Video? { openingVideo ?? playing }
+    var queuedOfflineDownloadIDs: [String] { offlineDownloadQueue.map(\.id) }
 
     init(api: CatalogueAPI) {
         self.api = api
@@ -405,12 +409,16 @@ final class CatalogueModel: ObservableObject {
     }
 
     func open(_ video: Video, rememberCurrent: Bool = true) {
-        detailTask?.cancel()
         cancelPreparation()
         if rememberCurrent, let detail, detail.id != video.id { detailHistory.append(detail) }
         detail = video
-        loadingDetails = true
         Task { await api.warmPlayback(for: video) }
+        refreshDetails(for: video)
+    }
+
+    private func refreshDetails(for video: Video) {
+        detailTask?.cancel()
+        loadingDetails = true
         detailTask = Task {
             do {
                 var preview: Video = try await api.get("api/details", query: ["id": video.id, "preview": "1"])
@@ -598,15 +606,61 @@ final class CatalogueModel: ObservableObject {
     }
 
     func keepOffline(_ video: Video) async {
-        guard !preparing else { return }
+        guard video.local != true, video.kept != true,
+              offlineDownloadID != video.id, !queuedOfflineDownloadIDs.contains(video.id) else { return }
+        offlineDownloadErrors.removeValue(forKey: video.id)
+        offlineDownloadQueue.append(video)
+        guard offlineDownloadTask == nil else { return }
+        let task = Task { await processOfflineDownloadQueue() }
+        offlineDownloadTask = task
+        await task.value
+    }
+
+    private func processOfflineDownloadQueue() async {
+        defer { offlineDownloadTask = nil }
+        while !offlineDownloadQueue.isEmpty {
+            let video = offlineDownloadQueue.removeFirst()
+            await downloadOffline(video)
+        }
+    }
+
+    private func downloadOffline(_ video: Video) async {
         offlineDownloadID = video.id
         let poll = trackDownload(video.id)
         defer { poll.cancel(); offlineDownloadID = nil; percentage = nil }
+        let deadline = ContinuousClock.now + .seconds(video.transferTimeout + 60)
         do {
-            let _: APIReply = try await api.post("api/download/keep", body: ["id": video.id], timeout: video.transferTimeout)
-            if detail?.id == video.id { open(video) }
-            await reload()
-        } catch { report(error) }
+            let reply: APIReply = try await api.post("api/download/keep", body: ["id": video.id], timeout: video.transferTimeout)
+            guard reply.ok == true else { throw CatalogueAPI.Failure(text: "Fauteuil n’a pas pu garder la vidéo hors ligne.") }
+        } catch {
+            poll.cancel()
+            guard await recoverOfflineDownload(video.id, until: deadline) else {
+                offlineDownloadErrors[video.id] = error is DecodingError
+                    ? "Fauteuil n’a pas pu garder la vidéo hors ligne."
+                    : error.localizedDescription
+                return
+            }
+        }
+        if let detail, detail.id == video.id { refreshDetails(for: detail) }
+        await reloadIndexedVideos()
+    }
+
+    private func recoverOfflineDownload(_ id: String, until deadline: ContinuousClock.Instant) async -> Bool {
+        // The worker can outlive a disconnected HTTP request. Let this download finish before starting another.
+        var observedActive = false
+        while !Task.isCancelled && ContinuousClock.now < deadline {
+            let status: DownloadStatus? = try? await api.get("api/download/status", query: ["id": id], timeout: 4)
+            if status?.active == true {
+                observedActive = true
+                percentage = status?.percent
+            } else if status?.active == false || !observedActive {
+                break
+            }
+            do { try await Task.sleep(for: .seconds(1)) }
+            catch { return false }
+        }
+        let current: Video? = try? await api.get("api/details", query: ["id": id, "preview": "1"], timeout: 4)
+        return current?.kept == true || current?.local == true
     }
 
     func toggleSaved(_ video: Video) async {

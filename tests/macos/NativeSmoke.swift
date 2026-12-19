@@ -9,21 +9,41 @@ struct NativeSmoke {
     private static let hostedCI = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
 
     static func main() {
+        let args = CommandLine.arguments
+        let offlineOnly = args.contains("--offline-playback-only")
+        let twitchOnly = args.contains("--twitch-only")
+        if offlineOnly || twitchOnly {
+            Task {
+                do {
+                    if twitchOnly {
+                        let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
+                        try await testTwitchReplaySearch(api)
+                        print("PASS: native Twitch replay search and details")
+                    }
+                    if offlineOnly {
+                        try await testOfflinePlaybackDuringDownload()
+                        print("PASS: offline playback during a sequential download queue")
+                    }
+                    exit(0)
+                } catch {
+                    FileHandle.standardError.write(Data(("FAIL: " + String(describing: error) + "\n").utf8))
+                    exit(1)
+                }
+            }
+            RunLoop.main.run()
+            return
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(hostedCI ? .accessory : .prohibited)
         Task {
             do {
-                if CommandLine.arguments.contains("--twitch-only") {
-                    try await run()
-                    print("PASS: native Twitch replay search and details")
-                    exit(0)
-                }
                 try testSeasonCalendar()
                 try testSeasonalIcons()
                 try testSeasonalIconRotation()
                 try testCinemaCopy()
                 try testReleaseMetadata()
                 try testInstallationPrompt()
+                try testCompiledInstallation()
                 try testRankedProgramme()
                 try testShelfPaging()
                 try testOrangeTVNavigation()
@@ -110,6 +130,63 @@ struct NativeSmoke {
             throw CatalogueAPI.Failure(text: "Un build plus récent doit remplacer la copie installée.")
         }
         try require(destination == installed, "Le build plus ancien doit être remplacé dans Applications.")
+    }
+
+    private static func testCompiledInstallation() throws {
+        let files = FileManager.default
+        let root = files.temporaryDirectory.appendingPathComponent("fauteuil-installation-\(UUID().uuidString)")
+        defer { try? files.removeItem(at: root) }
+        let installed = root.appendingPathComponent("Applications/Fauteuil.app")
+        let candidate = root.appendingPathComponent("Downloads/Fauteuil.app")
+        let runtimePath = "Contents/Resources/runtime/\(AppDeployment.architecture)/bin"
+
+        func writeBundle(_ bundle: URL, build: String, compiled: Bool, tools: [String]) throws {
+            let executableFolder = bundle.appendingPathComponent("Contents/MacOS")
+            let runtime = bundle.appendingPathComponent(runtimePath)
+            try files.createDirectory(at: executableFolder, withIntermediateDirectories: true)
+            try files.createDirectory(at: runtime, withIntermediateDirectories: true)
+            let plist: [String: Any] = [
+                "CFBundleIdentifier": AppDeployment.identifier,
+                "CFBundlePackageType": "APPL",
+                "CFBundleExecutable": "Cinema",
+                "CFBundleShortVersionString": "1.5.33",
+                "CFBundleVersion": build,
+                "FauteuilCompiledService": compiled,
+            ]
+            let info = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
+            try info.write(to: bundle.appendingPathComponent("Contents/Info.plist"))
+            let standIn = URL(fileURLWithPath: "/usr/bin/true")
+            try files.copyItem(at: standIn, to: executableFolder.appendingPathComponent("Cinema"))
+            for tool in tools {
+                try files.copyItem(at: standIn, to: runtime.appendingPathComponent(tool))
+            }
+            let codesign = Process()
+            codesign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+            codesign.arguments = ["--force", "--sign", "-", bundle.path]
+            try codesign.run()
+            codesign.waitUntilExit()
+            try require(codesign.terminationStatus == 0, "Impossible de signer le bundle de test.")
+        }
+
+        try writeBundle(installed, build: "72", compiled: false, tools: ["python3"])
+        try AppDeployment.validate(installed, requiresRuntime: true)
+        try writeBundle(candidate, build: "73", compiled: true, tools: ["fauteuil-service", "ffmpeg"])
+        do {
+            try AppDeployment.install(candidate, at: installed, replacing: true)
+            throw CatalogueAPI.Failure(text: "Une candidate sans FFprobe a remplacé l’ancienne version.")
+        } catch let error as AppDeployment.Failure {
+            try require(error.message == "Cette mise à jour ne correspond pas à ton Mac." &&
+                        AppDeployment.installedIdentity(installed)?.build == 72,
+                        "Une mise à jour incomplète doit laisser la version précédente en place.")
+        }
+
+        try files.removeItem(at: candidate)
+        try writeBundle(candidate, build: "73", compiled: true, tools: ["fauteuil-service", "ffmpeg", "ffprobe"])
+        try AppDeployment.install(candidate, at: installed, replacing: true)
+        try AppDeployment.validate(installed, requiresRuntime: true)
+        try require(AppDeployment.installedIdentity(installed)?.build == 73 &&
+                    !files.fileExists(atPath: installed.appendingPathComponent(runtimePath + "/python3").path),
+                    "La candidate doit remplacer intégralement l’ancien bundle.")
     }
 
     private static func testShelfPaging() throws {
@@ -274,6 +351,63 @@ struct NativeSmoke {
             try require(clock.now < deadline, description)
             try await Task.sleep(for: .milliseconds(50))
         }
+    }
+
+    private static func testOfflinePlaybackDuringDownload() async throws {
+        let args = CommandLine.arguments
+        let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
+        let model = CatalogueModel(api: api)
+        let _: APIReply = try await api.post("api/native-smoke/prepare-offline-copy")
+        let items: [Video] = try await api.get("api/library")
+        guard let local = items.first(where: { $0.local == true }),
+              let cached = items.first(where: { $0.id == "cachedId111" && $0.downloaded == true && $0.kept == true }) else {
+            throw CatalogueAPI.Failure(text: "Les vidéos hors ligne de test sont introuvables.")
+        }
+        let pending = try JSONDecoder().decode(Video.self, from: Data(#"{"id":"pendingId11","title":"Téléchargement de test"}"#.utf8))
+        async let download: Void = model.keepOffline(pending)
+        try await until("Le téléchargement de test n’a pas démarré.") { model.percentage == 37 }
+        let failed = try JSONDecoder().decode(Video.self, from: Data(#"{"id":"failureId11","title":"Échec de test"}"#.utf8))
+        let queued = try JSONDecoder().decode(Video.self, from: Data(#"{"id":"queuedId111","title":"Vidéo en attente"}"#.utf8))
+        await model.keepOffline(failed)
+        await model.keepOffline(queued)
+        await model.keepOffline(failed)
+        try require(model.queuedOfflineDownloadIDs == [failed.id, queued.id], "La file a perdu l’ordre ou a accepté un doublon.")
+        struct DownloadTrace: Decodable { let ids: [String]; let maxParallel: Int }
+        let blocked: DownloadTrace = try await api.get("api/native-smoke/download-trace")
+        try require(blocked.ids == [pending.id], "Une vidéo en attente a démarré trop tôt.")
+
+        model.play(cached, from: 0)
+        try await until("La vidéo téléchargée ne démarre pas pendant le transfert.") {
+            (model.playing?.id == cached.id && model.playback.hasStarted)
+                || model.failure != nil || model.playback.error != nil
+        }
+        try require(model.playback.hasStarted, model.failure ?? model.playback.error ?? "Lecture du téléchargement indisponible.")
+        model.play(local, from: 0)
+        try await until("Le fichier local ne démarre pas pendant le transfert.") {
+            (model.playing?.id == local.id && model.playback.hasStarted)
+                || model.failure != nil || model.playback.error != nil
+        }
+        try require(model.playback.hasStarted, model.failure ?? model.playback.error ?? "Lecture du fichier local indisponible.")
+        try require(model.offlineDownloadID == pending.id && model.percentage == 37,
+                    "La lecture d’un fichier hors ligne a interrompu le téléchargement.")
+        let _: APIReply = try await api.post("api/native-smoke/finish-download", body: ["id": pending.id])
+        try await until("Le deuxième téléchargement n’a pas démarré.") {
+            model.offlineDownloadID == failed.id && model.percentage == 47
+        }
+        let _: APIReply = try await api.post("api/native-smoke/finish-download", body: ["id": failed.id])
+        try await until("La file n’a pas repris après l’échec du deuxième téléchargement.") {
+            model.offlineDownloadID == queued.id && model.percentage == 57
+        }
+        try require(model.offlineDownloadErrors[failed.id] == "Échec de test attendu." && model.failure == nil,
+                    "L’échec d’un téléchargement a ouvert une erreur globale.")
+        let _: APIReply = try await api.post("api/native-smoke/finish-download", body: ["id": queued.id])
+        await download
+        let trace: DownloadTrace = try await api.get("api/native-smoke/download-trace")
+        try require(trace.ids == [pending.id, failed.id, queued.id] && trace.maxParallel == 1,
+                    "Les téléchargements ne se sont pas succédé dans l’ordre.")
+        try require(model.playing?.id == local.id && model.offlineDownloadID == nil && model.queuedOfflineDownloadIDs.isEmpty,
+                    "La fin de la file a perturbé le lecteur.")
+        await model.closePlayer()
     }
 
     private final class WithheldStartupFrames: AVPlayerItemVideoOutput, @unchecked Sendable {
@@ -519,10 +653,6 @@ struct NativeSmoke {
         let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
         let health: APIReply = try await api.get("api/health")
         try require(health.ok == true, "Le lancement natif n’atteint pas le service local.")
-        if args.contains("--twitch-only") {
-            try await testTwitchReplaySearch(api)
-            return
-        }
         try await testAutomaticStartupRecovery(api)
         try await testStreamContinuity(api)
         let (_, root) = try await api.session.data(from: api.origin)
@@ -547,9 +677,10 @@ struct NativeSmoke {
         try verifySubscriptionCatalogue()
         try verifyViewingStatePropagation()
         try require(model.library.count == 4, "La bibliothèque de test doit contenir trois fichiers et une copie de secours.")
-        try require(model.featuredVideos.count == 3, "Les vidéos doivent pouvoir être mises à l’affiche.")
         let local = model.library.filter { $0.local == true }
         try require(local.count == 3, "La bibliothèque doit retrouver les trois vidéos locales.")
+        let featured = Set(model.featuredVideos.map(\.id))
+        try require(Set(local.map(\.id)).isSubset(of: featured), "Les vidéos locales doivent pouvoir être mises à l’affiche.")
         try require(LibraryOrder.title.sort(local).first?.title == "Épisode 01", "Le tri doit suivre l’ordre des épisodes.")
         try require(local.filter { $0.matchesLibraryFilter("serie + demo") }.count == 2,
                     "Le filtre doit accepter le nom de série sans accents.")
@@ -572,7 +703,7 @@ struct NativeSmoke {
         model.back()
         try require(model.detail?.id == video.id, "Le retour depuis la série doit retrouver sa fiche.")
         try await until("La fiche n’a pas été chargée.") { !model.loadingDetails }
-        try require(model.detail?.id == video.id && model.detail?.description?.isEmpty == false, "La fiche ne conserve pas les métadonnées.")
+        try require(model.detail?.id == video.id && model.detail?.description == "Épisode de démonstration.", "La fiche ne conserve pas les métadonnées.")
         try require(model.playing == nil, "Ouvrir une fiche a lancé la lecture.")
         try await until("Les recommandations de la fiche n’ont pas été chargées.") { model.detailRecommendations != nil }
         guard let following = model.detailRecommendations?.next,
@@ -746,6 +877,7 @@ struct NativeSmoke {
         try require(model.failure == nil, model.failure ?? "")
         window.orderOut(nil)
         try await testTwitchReplaySearch(api)
+        try await testOfflinePlaybackDuringDownload()
     }
 
     private static func testTwitchReplaySearch(_ api: CatalogueAPI) async throws {

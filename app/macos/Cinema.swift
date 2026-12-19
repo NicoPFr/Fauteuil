@@ -12,6 +12,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     private let atmosphere = CinemaAtmosphere()
     private let updates = AppUpdates()
     private var server: Process?
+    private var displaySleepAssertion: Process?
     private var keyboardMonitor: Any?
     private var episodeChecks: Task<Void, Never>?
     private var historyChecks: Task<Void, Never>?
@@ -71,6 +72,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     }
 
     private func startApplication() {
+        startDisplaySleepAssertion()
         model.playback.mediaControls = PlayerMediaControls(playback: model.playback)
         atmosphere.advanceCalendar(forceIcon: true)
         EpisodeAlertCenter.systemCenter?.delegate = self
@@ -80,6 +82,18 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
             startCatalogue()
             await checkForUpdates(manual: false)
         }
+    }
+
+    private func startDisplaySleepAssertion() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+        process.arguments = ["-d", "-w", String(getpid())]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        // The PID binding also releases the assertion if Fauteuil exits unexpectedly.
+        try? process.run()
+        displaySleepAssertion = process
     }
 
     private func startCatalogue() {
@@ -141,6 +155,19 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         let architecture = "x86_64"
         #endif
         let runtime = resources.appendingPathComponent("runtime/" + architecture)
+        let process = Process()
+        process.currentDirectoryURL = resources
+        var environment = ProcessInfo.processInfo.environment
+        environment["CINEMA_IMPORT_TOKEN"] = api.token
+        environment.removeValue(forKey: "CINEMA_PORT")
+        #if FAUTEUIL_COMPILED_BACKEND
+        let service = runtime.appendingPathComponent("bin/fauteuil-service")
+        guard FileManager.default.isExecutableFile(atPath: service.path) else {
+            throw CatalogueAPI.Failure(text: "Cette copie de Fauteuil est incomplète. Remplace-la par l’archive correspondant à ton Mac.")
+        }
+        process.executableURL = service
+        environment["FAUTEUIL_RUNTIME"] = runtime.path
+        #else
         let bundledPython = runtime.appendingPathComponent("bin/python3")
         let requiresBundle = Bundle.main.object(forInfoDictionaryKey: "FauteuilBundledRuntime") as? Bool == true
         let candidates = ["/opt/homebrew/bin/python3", "/usr/local/bin/python3",
@@ -152,13 +179,8 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         guard let python = hasBundle ? bundledPython.path : candidates.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
             throw CatalogueAPI.Failure(text: "Python 3 est nécessaire au service local de Fauteuil.")
         }
-        let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
         process.arguments = ["-m", "fauteuil"]
-        process.currentDirectoryURL = resources
-        var environment = ProcessInfo.processInfo.environment
-        environment["CINEMA_IMPORT_TOKEN"] = api.token
-        environment["CINEMA_NATIVE_UI"] = "1"
         environment["PYTHONDONTWRITEBYTECODE"] = "1"
         environment["PYTHONUTF8"] = "1"
         if hasBundle {
@@ -167,6 +189,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
             environment.removeValue(forKey: "PYTHONPATH")
             environment["PYTHONNOUSERSITE"] = "1"
         }
+        #endif
         process.environment = environment
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
@@ -390,6 +413,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let displaySleepAssertion, displaySleepAssertion.isRunning { displaySleepAssertion.terminate() }
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
         episodeChecks?.cancel()
         historyChecks?.cancel()

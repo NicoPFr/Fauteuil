@@ -23,3 +23,9 @@ Atteindre le niveau de confort, de fluidité et de cohérence que l’on attend 
 ## Méthode
 
 Mesurer d’abord les parcours sur une version de référence. Comparer les versions avec les mêmes médias et conditions de test, en associant les mesures aux résultats de `make test` et `make test-native`. Prioriser les régressions qui empêchent de trouver, lire ou reprendre une vidéo, puis les frictions visuelles et les lenteurs. L’objectif se valide sur les parcours complets dans l’application installée, avec les résultats et les limites consignés.
+
+## Migration vers une application intégralement compilée
+
+Retirer les interpréteurs, scripts embarqués et dépendances Python de l’application, du code source, du build et des tests. La migration garde les fichiers, profils, positions, playlists et réglages existants. La version installée et les publications GitHub partagent la même version après validation sur Apple Silicon et Intel.
+
+Un agent indépendant relit chaque lot pendant la migration. Sa revue couvre notamment les régressions, la sécurité, la consommation de ressources et les tests. Les constats et les validations reproductibles figurent dans [le suivi de migration](docs/MIGRATION-COMPILEE.md).

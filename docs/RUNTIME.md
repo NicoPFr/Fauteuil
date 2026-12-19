@@ -27,14 +27,13 @@ architectures, les versions observées et les empreintes SHA-256 de l’archive 
 des exécutables identifiés. Le workflow CI joint ce fichier à l’archive macOS.
 
 ```sh
-python3 scripts/generate-sbom.py build/Fauteuil-macOS-universal.zip \
+go build -trimpath -o build/fauteuil-sbom ./cmd/fauteuil-sbom
+build/fauteuil-sbom build/Fauteuil-macOS-universal.zip \
   build/Fauteuil-macOS-universal.cdx.json
 ```
 
-Le script accepte aussi une application `.app`. Utilise Python 3.11 ou
-ultérieur sur macOS. Le script interroge les versions des outils embarqués
-dans les paquets Fauteuil de confiance. Lire un runtime Intel sur Apple Silicon
-nécessite Rosetta.
+Le générateur accepte aussi une application `.app`. Il lit le contenu du
+bundle et ses métadonnées sans exécuter les binaires inventoriés.
 
 Le champ `compositions` signale un inventaire transitif partiel. Les composants
 internes de Python et de Deno y figurent lorsque leur identité et leur version

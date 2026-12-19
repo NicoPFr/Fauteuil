@@ -3,8 +3,8 @@
 import json
 import os
 import secrets
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, unquote, urlparse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlparse
 
 from fauteuil import config
 from fauteuil.downloads.client import DownloadClient, DownloadServiceUnavailable
@@ -22,8 +22,10 @@ class GatewayServer(ThreadingHTTPServer):
 
 
 class GatewayHandler(
-    MediaRoutes, LibraryRoutes, YoutubeRoutes, GoogleRoutes, SimpleHTTPRequestHandler
+    MediaRoutes, LibraryRoutes, YoutubeRoutes, GoogleRoutes, BaseHTTPRequestHandler
 ):
+    server_version = "Fauteuil"
+    sys_version = ""
     GET_ROUTES = {
         "/api/local/imports": LibraryRoutes.local_imports,
         "/api/download/trip": MediaRoutes.download_trip_status,
@@ -153,11 +155,7 @@ class GatewayHandler(
                 return endpoint(self, url)
             except DownloadServiceUnavailable:
                 return self.download_service_error()
-        if os.environ.get("CINEMA_NATIVE_UI") == "1":
-            return self.send_error(404)
-        if url.path == "/detail":
-            self.path = "/detail.html"
-        return super().do_GET()
+        return self.send_error(404)
 
     def do_POST(self):
         if self.headers.get_content_type() != "application/json":
@@ -186,9 +184,3 @@ class GatewayHandler(
         except DownloadServiceUnavailable:
             return self.download_service_error()
         return self.send_error(404)
-
-    def translate_path(self, path):
-        relative = unquote(urlparse(path).path).lstrip("/") or "index.html"
-        root = config.WEB_ROOT.resolve()
-        target = (root / relative).resolve()
-        return str(target if target.is_relative_to(root) else root / ".not-found")

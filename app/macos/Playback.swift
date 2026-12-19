@@ -583,11 +583,13 @@ final class Playback: ObservableObject {
         parts.queryItems = [URLQueryItem(name: "path", value: path)]
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { return }
+        var request = URLRequest(url: url)
+        request.setValue(api.token, forHTTPHeaderField: "X-Cinema-Import")
         subtitleLoad = Task {
             for delay in progressive ? [0, 1, 3, 8] : [0] {
                 if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
                 guard sequence == revision, !Task.isCancelled else { return }
-                guard let (data, response) = try? await api.session.data(from: url),
+                guard let (data, response) = try? await api.session.data(for: request),
                       sequence == revision, !Task.isCancelled,
                       (response as? HTTPURLResponse)?.statusCode == 200,
                       let vtt = String(data: data, encoding: .utf8) else { continue }

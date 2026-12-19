@@ -1,5 +1,9 @@
 # Synchroniser les SBOM de Fauteuil
 
+L’outil compilé `fauteuil-dist` vérifie les empreintes des archives et les SBOM,
+puis synchronise les inventaires avec Dependency-Track et GLPI. Le workflow le
+construit avec la version de Go définie dans `go.mod`.
+
 Le workflow [Synchronize release BOMs](../.github/workflows/release-boms.yml)
 s’exécute après publication d’une release. La release doit contenir les deux
 archives de distribution `Fauteuil-macOS-Apple-Silicon.zip` et

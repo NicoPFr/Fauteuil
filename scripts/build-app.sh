@@ -25,7 +25,7 @@ cleanup() {
   if [[ -e "$PREVIOUS" && ! -e "$DESTINATION" ]]; then
     mv "$PREVIOUS" "$DESTINATION" || return
   fi
-  python3 -c "import shutil,sys; shutil.rmtree(sys.argv[1])" "$WORK"
+  find "$WORK" -depth -delete
 }
 trap cleanup EXIT
 RESOURCES="$APP/Contents/Resources"
@@ -47,20 +47,8 @@ else
 fi
 cp "$ROOT/app/macos/Info.plist" "$APP/Contents/Info.plist"
 if [[ -n "${FAUTEUIL_GOOGLE_OAUTH_FILE:-}" ]]; then
-  PYTHONPATH="$ROOT/app" python3 -B - "$FAUTEUIL_GOOGLE_OAUTH_FILE" "$RESOURCES/google-oauth-desktop.json" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-from fauteuil.youtube.google import bundled_desktop_client
-
-client_id, client_secret = bundled_desktop_client(Path(sys.argv[1]))
-if not client_id or not client_secret:
-    raise SystemExit("Fauteuil requires a Google OAuth client of type Desktop app.")
-Path(sys.argv[2]).write_text(json.dumps({
-    "installed": {"client_id": client_id, "client_secret": client_secret},
-}), encoding="utf-8")
-PY
+  go -C "$ROOT" run -mod=readonly ./cmd/fauteuil-build copy-oauth \
+    "$FAUTEUIL_GOOGLE_OAUTH_FILE" "$RESOURCES/google-oauth-desktop.json"
 fi
 if [[ "${FAUTEUIL_BUNDLE_RUNTIME:-0}" == 1 ]]; then
   /usr/libexec/PlistBuddy -c 'Add :FauteuilBundledRuntime bool true' "$APP/Contents/Info.plist"

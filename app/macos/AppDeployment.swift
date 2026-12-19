@@ -66,14 +66,21 @@ enum AppDeployment {
         }
     }
 
-    static func installedIdentity(_ url: URL) -> (version: FauteuilVersion, build: Int)? {
+    private static func installationPlist(at url: URL) -> [String: Any]? {
         let info = url.appendingPathComponent("Contents/Info.plist")
-        guard let data = try? Data(contentsOf: info),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
-              plist["CFBundleIdentifier"] as? String == identifier,
+        guard let data = try? Data(contentsOf: info) else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+    }
+
+    private static func installedIdentity(_ plist: [String: Any]) -> (version: FauteuilVersion, build: Int)? {
+        guard plist["CFBundleIdentifier"] as? String == identifier,
               let version = (plist["CFBundleShortVersionString"] as? String).flatMap(FauteuilVersion.init)
         else { return nil }
         return (version, (plist["CFBundleVersion"] as? String).flatMap(Int.init) ?? 0)
+    }
+
+    static func installedIdentity(_ url: URL) -> (version: FauteuilVersion, build: Int)? {
+        installationPlist(at: url).flatMap(installedIdentity)
     }
 
     static func wasRelaunched(arguments: [String] = CommandLine.arguments) -> Bool {
@@ -121,14 +128,19 @@ enum AppDeployment {
     }
 
     static func validate(_ url: URL, version: FauteuilVersion? = nil, requiresRuntime: Bool = false) throws {
-        let bundle = Bundle(url: url)
-        guard let identity = installedIdentity(url), version == nil || identity.version == version,
-              let executable = bundle?.executableURL, files.isExecutableFile(atPath: executable.path) else {
+        // Bundle instances cache their Info.plist even if the app at that URL is replaced.
+        guard let plist = installationPlist(at: url),
+              let identity = installedIdentity(plist), version == nil || identity.version == version,
+              let executable = plist["CFBundleExecutable"] as? String,
+              !executable.isEmpty, executable != ".", executable != "..", !executable.contains("/"),
+              files.isExecutableFile(atPath: url.appendingPathComponent("Contents/MacOS/\(executable)").path) else {
             throw Failure(message: "Cette copie de Fauteuil est invalide.")
         }
         if requiresRuntime {
-            let interpreter = url.appendingPathComponent("Contents/Resources/runtime/\(architecture)/bin/python3")
-            guard files.isExecutableFile(atPath: interpreter.path) else {
+            let runtime = url.appendingPathComponent("Contents/Resources/runtime/\(architecture)/bin")
+            let compiled = plist["FauteuilCompiledService"] as? Bool == true
+            let tools = compiled ? ["fauteuil-service", "ffmpeg", "ffprobe"] : ["python3"]
+            guard tools.allSatisfy({ files.isExecutableFile(atPath: runtime.appendingPathComponent($0).path) }) else {
                 throw Failure(message: "Cette mise à jour ne correspond pas à ton Mac.")
             }
         }

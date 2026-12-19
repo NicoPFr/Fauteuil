@@ -48,9 +48,6 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
       - name: Download the published archive and checksums
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,17 +63,24 @@ jobs:
           if printf '%s\n' "$assets" | grep -Fxq "$archive.cdx.json"; then
             gh release download --repo "$GITHUB_REPOSITORY" --pattern "$archive.cdx.json" -- "$RELEASE_TAG"
           fi
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the release inventory tools
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/fauteuil-dist" ./cmd/fauteuil-dist
+          go build -trimpath -o "$RUNNER_TEMP/fauteuil-sbom" ./cmd/fauteuil-sbom
       - name: Verify the archive and inventory its contents
         run: |
           cd "$RUNNER_TEMP/release-inputs"
           archive="Fauteuil-macOS-$PACKAGE"
-          inventory="$GITHUB_WORKSPACE/scripts/release-boms.py"
-          python "$inventory" verify "$archive.zip"
+          "$RUNNER_TEMP/fauteuil-dist" verify "$archive.zip"
           # Preserve the BOM-Link of a BOM already attached to this release.
           if [ ! -f "$archive.cdx.json" ]; then
-            python "$GITHUB_WORKSPACE/scripts/generate-sbom.py" "$archive.zip" "$archive.cdx.json"
+            "$RUNNER_TEMP/fauteuil-sbom" "$archive.zip" "$archive.cdx.json"
           fi
-          python "$inventory" verify "$archive.zip" "$archive.cdx.json"
+          "$RUNNER_TEMP/fauteuil-dist" verify "$archive.zip" "$archive.cdx.json"
       - uses: actions/upload-artifact@v4
         with:
           name: release-bom-${{ matrix.package }}
@@ -131,11 +135,17 @@ jobs:
           pattern: release-bom-*
           merge-multiple: true
           path: boms
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build the inventory synchronizer
+        run: go build -trimpath -o "$RUNNER_TEMP/fauteuil-dist" ./cmd/fauteuil-dist
       - name: Send the SBOMs to Dependency-Track
         env:
           DTRACK_URL: ${{ vars.DTRACK_URL }}
           DTRACK_API_KEY: ${{ secrets.DTRACK_API_KEY }}
-        run: python3 scripts/release-boms.py dependency-track boms
+        run: '"$RUNNER_TEMP/fauteuil-dist" dependency-track boms'
       - name: Record the packages in GLPI
         if: ${{ !cancelled() }}
         env:
@@ -144,4 +154,4 @@ jobs:
           GLPI_PROJECT_ID: ${{ vars.GLPI_PROJECT_ID }}
           GLPI_USER_TOKEN: ${{ secrets.GLPI_USER_TOKEN }}
           GLPI_APP_TOKEN: ${{ secrets.GLPI_APP_TOKEN }}
-        run: python3 scripts/release-boms.py glpi boms
+        run: '"$RUNNER_TEMP/fauteuil-dist" glpi boms'

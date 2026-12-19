@@ -6,6 +6,21 @@ on:
 permissions:
   contents: read
 jobs:
+  distribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Check formatting and run Go tests
+        run: |
+          test -z "$(gofmt -l cmd internal tests/macos/fixture)"
+          go vet ./...
+          go test -race ./...
+      - name: Audit reachable Go vulnerabilities
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
   macos:
     runs-on: macos-15
     steps:
@@ -18,15 +33,14 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
       - name: Install media tools
         run: brew install ffmpeg yt-dlp
       - name: Test
         run: make test
-      - name: Test the native catalogue and AVKit player
-        run: make test-native
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
       - name: Build universal app
         env:
           FAUTEUIL_DESKTOP_CLIENT: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && secrets.FAUTEUIL_DESKTOP_CLIENT || '' }}
@@ -43,11 +57,79 @@ jobs:
       - name: Package app
         run: ditto -c -k --sequesterRsrc --keepParent build/Fauteuil.app build/Fauteuil-macOS-universal.zip
       - name: Generate the distribution SBOM
-        run: python3 scripts/generate-sbom.py build/Fauteuil-macOS-universal.zip build/Fauteuil-macOS-universal.cdx.json
+        run: |
+          go build -trimpath -o "$RUNNER_TEMP/fauteuil-sbom" ./cmd/fauteuil-sbom
+          "$RUNNER_TEMP/fauteuil-sbom" build/Fauteuil-macOS-universal.zip build/Fauteuil-macOS-universal.cdx.json
       - uses: actions/upload-artifact@v4
         with:
           name: Fauteuil-macOS-universal
           path: |
             build/Fauteuil-macOS-universal.zip
             build/Fauteuil-macOS-universal.cdx.json
+          retention-days: 7
+  compiled-macos:
+    name: Compiled macOS bundle (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            package: Apple-Silicon
+          - runner: macos-15-intel
+            arch: x86_64
+            package: Intel
+    env:
+      FAUTEUIL_ARCH: ${{ matrix.arch }}
+      FAUTEUIL_PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Test the native catalogue and AVKit player
+        run: |
+          brew install ffmpeg
+          make test-native
+      - name: Build bundled FFmpeg
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$FAUTEUIL_ARCH"
+          runtime="$RUNNER_TEMP/ffmpeg-runtime/$FAUTEUIL_ARCH"
+          bash scripts/build-bundled-ffmpeg.sh "$FAUTEUIL_ARCH" "$runtime"
+          mkdir "$runtime/bin"
+          mv "$runtime/ffmpeg" "$runtime/ffprobe" "$runtime/bin/"
+      - name: Build and verify the compiled app
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Fauteuil.app"
+          go run ./cmd/fauteuil-build -arch "$FAUTEUIL_ARCH" \
+            -ffmpeg-runtime "$RUNNER_TEMP/ffmpeg-runtime" -output "$app"
+          FAUTEUIL_TEST_APP="$app" FAUTEUIL_TEST_ARCH="$FAUTEUIL_ARCH" \
+            go test -count=1 -run '^TestPackagedPlayback$' ./internal/packaging
+      - name: Package and verify the compiled distribution
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/Fauteuil.app"
+          destination="$RUNNER_TEMP/compiled-distribution"
+          name="Fauteuil-macOS-$FAUTEUIL_PACKAGE"
+          mkdir "$destination"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$destination/$name.zip"
+          go run ./cmd/fauteuil-sbom "$destination/$name.zip" "$destination/$name.cdx.json"
+          go build -trimpath -o "$RUNNER_TEMP/fauteuil-dist" ./cmd/fauteuil-dist
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
+          cd "$destination"
+          shasum -a 256 "$name.zip" > SHA256SUMS.txt
+          "$RUNNER_TEMP/fauteuil-dist" audit-bundle "$name.zip"
+          RELEASE_TAG="v$version" "$RUNNER_TEMP/fauteuil-dist" verify "$name.zip" "$name.cdx.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fauteuil-compiled-macOS-${{ matrix.package }}
+          path: |
+            ${{ runner.temp }}/compiled-distribution/Fauteuil-macOS-${{ matrix.package }}.zip
+            ${{ runner.temp }}/compiled-distribution/Fauteuil-macOS-${{ matrix.package }}.cdx.json
+            ${{ runner.temp }}/compiled-distribution/SHA256SUMS.txt
+          if-no-files-found: error
           retention-days: 7

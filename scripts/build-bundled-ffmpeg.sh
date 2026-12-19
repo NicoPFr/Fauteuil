@@ -8,16 +8,18 @@ mkdir -p "$destination"
 destination="$(cd "$destination" && pwd)"
 scratch="$(mktemp -d /tmp/fauteuil-ffmpeg.XXXXXX)"
 trap 'rm -rf "$scratch"' EXIT
+version=8.1.4
+archive_url="https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
 source_archive="${FAUTEUIL_FFMPEG_SOURCE:-$scratch/ffmpeg.tar.xz}"
 if [[ ! -f "$source_archive" ]]; then
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 120 \
-    https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz -o "$source_archive"
+    "$archive_url" -o "$source_archive"
 fi
-expected=7138d28c96d9d3e3af4ee3d8cad72741f8ffb40da90c1112235dea3ecd3178a3
+expected=8155bdaf6640bfcec206d543a152832d1737a225eb64edf7d9e4f912f0f04bac
 actual="$(shasum -a 256 "$source_archive")"
 [[ "${actual%% *}" == "$expected" ]]
 tar -xf "$source_archive" -C "$scratch"
-cd "$scratch/ffmpeg-8.1.3"
+cd "$scratch/ffmpeg-$version"
 sdk="$(xcrun --sdk macosx --show-sdk-path)"
 export SDKROOT="$sdk"
 target="-arch $arch -isysroot $sdk -mmacosx-version-min=13.0"
@@ -35,4 +37,5 @@ for tool in ffmpeg ffprobe; do
   install -m 755 "$tool" "$destination/$tool"
 done
 cp COPYING.LGPLv2.1 COPYING.LGPLv3 LICENSE.md "$destination/"
-printf 'FFmpeg 8.1.3\nSources: https://ffmpeg.org/releases/ffmpeg-8.1.3.tar.xz\nSHA-256: %s\nBuild: scripts/build-bundled-ffmpeg.sh\n' "$expected" > "$destination/FFmpeg-SOURCES.txt"
+printf 'FFmpeg %s\nSources: %s\nSHA-256: %s\nBuild: scripts/build-bundled-ffmpeg.sh\n' \
+  "$version" "$archive_url" "$expected" > "$destination/FFmpeg-SOURCES.txt"
