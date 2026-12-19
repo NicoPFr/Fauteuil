@@ -11,5 +11,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .github/tools/go.mod
+          cache: false
       - name: Check guides, metadata, navigation and asset size
-        run: python3 .github/scripts/check_site.py
+        working-directory: .github/tools
+        run: |
+          go vet ./...
+          go test ./...
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/check-site" ./cmd/check-site
+          "$RUNNER_TEMP/check-site" -root ../..
