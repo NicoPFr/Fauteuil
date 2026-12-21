@@ -7,6 +7,11 @@ target="${2:-$(uname -m)}"
 runtime="$app/Contents/Resources/runtime/$target"
 fixture_ffmpeg="$(command -v ffmpeg)"
 export FAUTEUIL_RUNTIME="$runtime" FAUTEUIL_FIXTURE_FFMPEG="$fixture_ffmpeg"
+if [[ -x "$app/Contents/Resources/downloader/fauteuil-download-support" ]]; then
+  export FAUTEUIL_DOWNLOAD_SUPPORT="$app/Contents/Resources/downloader/fauteuil-download-support"
+else
+  export FAUTEUIL_FIXTURE_GO="$(command -v go)"
+fi
 export PATH="$runtime/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 export PYTHONPATH="$root/app" PYTHONDONTWRITEBYTECODE=1 PYTHONUTF8=1
 for tool in python3 deno yt-dlp; do "$runtime/bin/$tool" --version; done

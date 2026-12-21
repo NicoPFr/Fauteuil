@@ -5,6 +5,7 @@ import json
 import os
 from collections import OrderedDict
 from pathlib import Path
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -21,6 +22,19 @@ class QuietServer(http.server.SimpleHTTPRequestHandler):
 
 
 class ProgressiveDownloadTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.download_support = os.environ.get('FAUTEUIL_DOWNLOAD_SUPPORT')
+        if cls.download_support is None:
+            helper_dir = tempfile.TemporaryDirectory(prefix='fauteuil-download-support-test-')
+            cls.addClassCleanup(helper_dir.cleanup)
+            cls.download_support = str(Path(helper_dir.name) / 'fauteuil-download-support')
+            repository = Path(__file__).resolve().parents[2]
+            subprocess.run([
+                os.environ.get('FAUTEUIL_FIXTURE_GO', 'go'), '-C', str(repository), 'build',
+                '-mod=readonly', '-o', cls.download_support, './cmd/fauteuil-download-support',
+            ], check=True)
+
     def test_seek_starts_after_slowest_audio_rendition_has_headroom(self):
         ident = "abcdefghijk"
         with tempfile.TemporaryDirectory() as directory:
@@ -77,12 +91,11 @@ class ProgressiveDownloadTest(unittest.TestCase):
             for name, content in {
                 "yt-dlp": '#!/bin/sh\nprintf "%s\\n" "$@"\n',
                 "ffmpeg": "#!/bin/sh\nexit 0\n",
-                "python3": "#!/bin/sh\nexit 0\n",
             }.items():
                 tool = tools / name
                 tool.write_text(content)
                 tool.chmod(0o700)
-            environment = dict(os.environ, FAUTEUIL_RUNTIME=str(root),
+            environment = dict(os.environ, FAUTEUIL_RUNTIME=str(root), FAUTEUIL_DOWNLOAD_SUPPORT=self.download_support,
                                YT_MOVIES_DIR=str(root / "media"), YT_CINEMA_STREAM="0")
             command = ["bash", str(script), "--no-archive", "--fr-subs",
                        "https://www.youtube.com/watch?v=abcdefghijk"]
@@ -92,6 +105,8 @@ class ProgressiveDownloadTest(unittest.TestCase):
                 ).splitlines()
                 self.assertIn("--write-subs", result)
                 self.assertIn("vtt", result)
+                self.assertEqual(shlex.split(result[result.index('--exec') + 1]),
+                                 [f'after_move:{self.download_support}', 'page', '%(filepath)q'])
                 self.assertEqual("--embed-subs" in result, app_download == "0")
             (root / "media" / ".cinema-audio-formats").write_text("137+140-ja+140-fr\n")
             result = subprocess.check_output(
@@ -146,7 +161,8 @@ class ProgressiveDownloadTest(unittest.TestCase):
 
             with patch('subprocess.run', side_effect=local_extraction), \
                  patch('sys.argv', [str(helper), url]), \
-                 patch.dict(os.environ, {'YT_MOVIES_DIR': str(stage), 'YT_CINEMA_RESERVE_BYTES': '0'}):
+                 patch.dict(os.environ, {'YT_MOVIES_DIR': str(stage), 'YT_CINEMA_RESERVE_BYTES': '0',
+                                         'FAUTEUIL_DOWNLOAD_SUPPORT': self.download_support}):
                 self.assertEqual(namespace['main'](), 0)
             state = json.loads((stage / '.cinema-stream.json').read_text())
             output = Path(state['path'])
@@ -198,7 +214,8 @@ class ProgressiveDownloadTest(unittest.TestCase):
             with patch('subprocess.run', wraps=actual_run) as subprocess_run, \
                  patch('sys.argv', [str(helper), url]), \
                  patch.dict(namespace, {'sleep': sleep, 'time': lambda: 100}), \
-                 patch.dict(os.environ, {'YT_MOVIES_DIR': str(separate), 'YT_CINEMA_RESERVE_BYTES': '0'}):
+                 patch.dict(os.environ, {'YT_MOVIES_DIR': str(separate), 'YT_CINEMA_RESERVE_BYTES': '0',
+                                         'FAUTEUIL_DOWNLOAD_SUPPORT': self.download_support}):
                 self.assertEqual(namespace['main'](), 0)
             sleep.assert_called_once_with(8)
             self.assertFalse((separate / '.cinema-startup.json').exists())

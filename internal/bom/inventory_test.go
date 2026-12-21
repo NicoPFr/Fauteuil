@@ -119,6 +119,31 @@ func TestRejectArchiveTraversal(t *testing.T) {
 	}
 }
 
+func TestRejectInvalidDownloadSupport(t *testing.T) {
+	tests := []struct {
+		name string
+		cpu  macho.Cpu
+		want string
+	}{
+		{"wrong architecture", macho.CpuAmd64, "architectures do not match"},
+		{"missing Go metadata", macho.CpuArm64, "missing Go metadata"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			artifact := filepath.Join(t.TempDir(), "Fauteuil.zip")
+			files := make(map[string][]byte)
+			for name, payload := range appFiles(t) {
+				files["Fauteuil.app/"+name] = payload
+			}
+			files["Fauteuil.app/"+downloadSupportPath] = nativeExecutable(t, tt.cpu)
+			createZIP(t, artifact, files)
+			if _, err := create(t.Context(), artifact); err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("inventory returned %v, want %q", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestInventoryAndDigestUseSameArchive(t *testing.T) {
 	dir := t.TempDir()
 	artifact := filepath.Join(dir, "Fauteuil.zip")

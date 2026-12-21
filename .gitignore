@@ -18,6 +18,8 @@ token*.json
 *.key
 *.mp4
 !branding/ouverture-fauteuil.mp4
+!tests/macos/media/local.mp4
+!tests/macos/media/two-audio-tracks.mp4
 *.m4v
 *.mov
 *.m4a

@@ -9,6 +9,7 @@ case "$ARCH" in
   *) echo 'Usage: scripts/build-app.sh [native|universal|arm64|x86_64] [destination.app]' >&2; exit 2 ;;
 esac
 command -v swiftc >/dev/null || { echo 'Install Xcode Command Line Tools first: xcode-select --install' >&2; exit 1; }
+command -v go >/dev/null || { echo 'Install Go to build the Fauteuil download helper.' >&2; exit 1; }
 if [[ "${FAUTEUIL_REQUIRE_GOOGLE_CLIENT:-0}" == 1 && -z "${FAUTEUIL_GOOGLE_OAUTH_FILE:-}" ]]; then
   echo 'A public build with one-click Google sign-in requires the production Desktop OAuth client.' >&2
   exit 1
@@ -31,19 +32,26 @@ trap cleanup EXIT
 RESOURCES="$APP/Contents/Resources"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$RESOURCES/downloader"
 NATIVE_LIBRARY="$APP/Contents/Frameworks/FauteuilMediaScan.dylib"
+DOWNLOAD_SUPPORT="$RESOURCES/downloader/fauteuil-download-support"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"
 NATIVE_FLAGS=(-isysroot "$SDK" -mmacosx-version-min=13.0 -O2 -Wall -Wextra -fvisibility=hidden -dynamiclib)
 SWIFT_SOURCES=("$ROOT"/app/macos/{Cinema,CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,AppDeployment,AppUpdates,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalAppIcon,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView,OrangeCapture}.swift)
 for target in "${targets[@]}"; do
   swiftc -parse-as-library -O -sdk "$SDK" -target "$target-apple-macos13.0" -framework AppKit -framework SwiftUI -framework AVKit "${SWIFT_SOURCES[@]}" -o "$WORK/Cinema-$target"
   clang -arch "$target" "${NATIVE_FLAGS[@]}" "$ROOT/app/native/media_scan.c" -o "$WORK/MediaScan-$target.dylib"
+  go_arch="$target"
+  if [[ "$target" == x86_64 ]]; then go_arch=amd64; fi
+  GOOS=darwin GOARCH="$go_arch" CGO_ENABLED=0 go -C "$ROOT" build -mod=readonly -trimpath \
+    -ldflags '-s -w' -o "$WORK/DownloadSupport-$target" ./cmd/fauteuil-download-support
 done
 if [[ "$ARCH" == universal ]]; then
   lipo -create "$WORK/Cinema-arm64" "$WORK/Cinema-x86_64" -output "$APP/Contents/MacOS/Cinema"
   lipo -create "$WORK/MediaScan-arm64.dylib" "$WORK/MediaScan-x86_64.dylib" -output "$NATIVE_LIBRARY"
+  lipo -create "$WORK/DownloadSupport-arm64" "$WORK/DownloadSupport-x86_64" -output "$DOWNLOAD_SUPPORT"
 else
   cp "$WORK/Cinema-${targets[0]}" "$APP/Contents/MacOS/Cinema"
   cp "$WORK/MediaScan-${targets[0]}.dylib" "$NATIVE_LIBRARY"
+  cp "$WORK/DownloadSupport-${targets[0]}" "$DOWNLOAD_SUPPORT"
 fi
 cp "$ROOT/app/macos/Info.plist" "$APP/Contents/Info.plist"
 if [[ -n "${FAUTEUIL_GOOGLE_OAUTH_FILE:-}" ]]; then
@@ -67,7 +75,7 @@ if [[ "${FAUTEUIL_BUNDLE_RUNTIME:-0}" == 1 ]]; then
     done < <(find "$runtime/python" "$runtime/bin" -type f \( -perm -100 -o -name '*.so' -o -name '*.dylib' \) -print0)
   done
 fi
-cp "$ROOT/ytmp4.sh" "$ROOT/ytmp4-page.py" "$ROOT/ytmp4-stream.py" "$RESOURCES/downloader/"
+cp "$ROOT/ytmp4.sh" "$ROOT/ytmp4-stream.py" "$RESOURCES/downloader/"
 (
   cd "$ROOT/app"
   while IFS= read -r -d '' source; do
@@ -102,6 +110,7 @@ chmod +x "$APP/Contents/MacOS/Cinema" "$RESOURCES/downloader/ytmp4.sh"
   done
 )
 codesign --force --sign - "$NATIVE_LIBRARY"
+codesign --force --sign - "$DOWNLOAD_SUPPORT"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 if [[ -e "$DESTINATION" ]]; then

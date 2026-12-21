@@ -177,7 +177,7 @@ func prepareRuntime(ctx context.Context, project, source, resources string, cpu 
 		if err := copyFile(filepath.Join(input, "bin", binary), output, 0o755); err != nil {
 			return err
 		}
-		if err := run(ctx, project, nil, "/usr/bin/lipo", "-verify_arch", cpu.macos, output); err != nil {
+		if err := run(ctx, project, nil, "/usr/bin/lipo", output, "-verify_arch", cpu.macos); err != nil {
 			return err
 		}
 	}

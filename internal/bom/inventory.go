@@ -243,6 +243,11 @@ func create(ctx context.Context, artifact string) (document, error) {
 			return document{}, err
 		}
 	}
+	if !info.compiledService {
+		if err := inv.inspectDownloadSupport(arch, info.version); err != nil {
+			return document{}, fmt.Errorf("inventory download support: %w", err)
+		}
+	}
 	runtimes, err := fs.ReadDir(bundle, runtimePath)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return document{}, err

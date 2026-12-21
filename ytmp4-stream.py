@@ -257,7 +257,8 @@ def main():
         if info.get('thumbnails') or info.get('subtitles'):
             assets.submit(write_sidecars, raw, movies)
         remux_stream(info, stage, output)
-    subprocess.run([sys.executable, str(Path(__file__).with_name('ytmp4-page.py')), str(output)], check=True)
+    support = os.environ.get('FAUTEUIL_DOWNLOAD_SUPPORT') or Path(__file__).with_name('fauteuil-download-support')
+    subprocess.run([str(support), 'page', str(output)], check=True)
     return 0
 
 

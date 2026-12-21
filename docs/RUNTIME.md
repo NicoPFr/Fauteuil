@@ -13,7 +13,7 @@ FFmpeg et FFprobe sont exécutés comme des outils séparés. Ils sont compilés
 
 ## Construire une archive
 
-Avec les outils de compilation Xcode et un Python de développement, lance
+Avec les outils de compilation Xcode, Go 1.26.12 et un Python de développement, lance
 `FAUTEUIL_BUNDLE_RUNTIME=1 bash scripts/build-app.sh arm64 build/Fauteuil.app`
 sur Apple Silicon, ou remplace `arm64` par `x86_64` sur un Mac Intel.
 `bash scripts/test-bundled-runtime.sh build/Fauteuil.app` teste la lecture

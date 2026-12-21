@@ -7,11 +7,13 @@ import (
 	"debug/macho"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net/mail"
 	"net/url"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -154,6 +156,65 @@ func (inv *inventory) inspectService(root, prefix, cpu, version string) error {
 			Version: sqlite, License: "blessing", PURL: packageURL("generic", "sqlite", sqlite)})
 	}
 	return nil
+}
+
+const downloadSupportPath = "Contents/Resources/downloader/fauteuil-download-support"
+
+func (inv *inventory) inspectDownloadSupport(appArchitectures []string, version string) error {
+	data, err := readLimited(inv.bundle, downloadSupportPath, binaryLimit)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	arch, err := architectures(data)
+	if err != nil {
+		return err
+	}
+	if !slices.Equal(arch, appArchitectures) {
+		return errors.New("download support architectures do not match the application")
+	}
+	goVersion, err := downloadSupportGoVersion(data)
+	if err != nil {
+		return err
+	}
+	const ref = "fauteuil:download-support"
+	if err := inv.add(entry{Ref: ref, Name: "fauteuil-download-support", Type: "application", Parent: appID,
+		Version: version, License: "MIT", Source: sourceRepo, File: downloadSupportPath,
+		Properties: []property{{"fauteuil:architectures", strings.Join(arch, ",")}}}); err != nil {
+		return err
+	}
+	return inv.add(entry{Ref: ref + ":go", Name: "Go standard library", Type: "library", Parent: ref,
+		Version: goVersion, License: "BSD-3-Clause", PURL: packageURL("golang", "stdlib", goVersion)})
+}
+
+func downloadSupportGoVersion(data []byte) (string, error) {
+	input := bytes.NewReader(data)
+	var readers []io.ReaderAt
+	fat, err := macho.NewFatFile(input)
+	switch {
+	case err == nil:
+		for _, arch := range fat.Arches {
+			readers = append(readers, io.NewSectionReader(input, int64(arch.Offset), int64(arch.Size)))
+		}
+	case errors.Is(err, macho.ErrNotFat):
+		readers = append(readers, input)
+	default:
+		return "", err
+	}
+	var version string
+	for _, reader := range readers {
+		info, err := buildinfo.Read(reader)
+		if err != nil || info.Path != "github.com/NicoPFr/Fauteuil/cmd/fauteuil-download-support" || info.GoVersion == "" {
+			return "", errors.New("missing Go metadata for the Fauteuil download support binary")
+		}
+		if version != "" && info.GoVersion != version {
+			return "", errors.New("download support architectures use different Go versions")
+		}
+		version = info.GoVersion
+	}
+	return strings.TrimPrefix(version, "go"), nil
 }
 
 func (inv *inventory) inspectPython(root, prefix string) error {

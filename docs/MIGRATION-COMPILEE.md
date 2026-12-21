@@ -112,8 +112,9 @@ erreurs temporaires. Le parcours connecté reste à vérifier avec un compte ré
 La CI prévoit un job dédié à la candidate compilée sur Apple Silicon et Intel.
 Chaque runner exécute la suite native avec une passerelle de test compilée en
 Go. Elle couvre notamment la continuité du lecteur AVKit, Twitch et la lecture
-hors ligne pendant un téléchargement. Le runner compile ensuite FFmpeg,
-vérifie le bundle signé, teste la lecture et la reprise sur une base SQLite
+hors ligne pendant un téléchargement. Les deux vidéos de test synthétiques
+sont remuxées par le FFmpeg épinglé, y compris sur Intel. Le runner vérifie
+ensuite le bundle signé, teste la lecture et la reprise sur une base SQLite
 héritée, et dépose une archive auditée avec son SBOM et son empreinte SHA-256.
 
 La validation locale du job a exercé son assemblage, son test de lecture
@@ -134,6 +135,12 @@ passent avec cette dépendance.
 Le générateur `go run ./cmd/fauteuil-season-sounds -output <dossier>` recrée
 les neuf ambiances sonores de saison. Les AAC du portage sont identiques
 octet pour octet à ceux du générateur d’origine avec le même FFmpeg.
+
+Le téléchargement historique utilise une commande Go pour estimer l’espace
+nécessaire, produire le plan des pistes et générer la page locale près de la
+vidéo quand une couverture existe. La vérification du bundle inventorie cette
+commande et sa bibliothèque standard. Le lanceur progressif historique reste
+à remplacer.
 
 Le service récupère au démarrage les demandes de suppression inachevées et
 libère le tampon HLS des copies finalisées. Il utilise aussi l’historique
