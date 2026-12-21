@@ -125,8 +125,19 @@ sources épinglées avant le test.
 La recette épinglée de FFmpeg 8.1.4 a également produit les outils x86_64
 utilisés pour assembler l’archive Intel. La lecture et la reprise ont passé
 `TestPackagedPlayback` sous Rosetta. L’audit du ZIP, son SBOM et son
-empreinte SHA-256 ont été vérifiés. La matrice sur un runner Intel reste
-à exécuter.
+empreinte SHA-256 ont été vérifiés. La suite intégrale sous macOS Intel reste
+à valider.
+
+Le runner Apple Silicon a validé le ZIP compilé et les tests natifs. Sur
+`macos-15-intel`, le test de l’interface s’est arrêté sur une assertion Metal
+signalée pour les fenêtres SwiftUI de cette image. Les prochaines exécutions
+utilisent `macos-26-intel` et gardent les mêmes assertions.
+[Incident de l’image Intel](https://github.com/actions/runner-images/issues/15251)
+
+Le job d’assemblage attend les deux suites natives. Il vérifie que les SBOM
+décrivent la même version et le même build, que la source de FFmpeg correspond
+aux deux bundles et que chaque archive valide son empreinte dans le manifeste
+commun. L’artefact d’assemblage est réservé aux essais de distribution.
 
 L’audit Go détectait deux avis dans le module réseau à la version 0.63.0.
 La mise à jour vers 0.64.0 résout ces avis. Les tests Go et le nouvel audit

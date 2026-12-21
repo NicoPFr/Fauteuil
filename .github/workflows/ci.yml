@@ -77,7 +77,8 @@ jobs:
           - runner: macos-15
             arch: arm64
             package: Apple-Silicon
-          - runner: macos-15-intel
+          # SwiftUI Canvas can abort on the macOS 15 Intel runner's virtual GPU.
+          - runner: macos-26-intel
             arch: x86_64
             package: Intel
     env:
@@ -90,6 +91,8 @@ jobs:
           go-version-file: go.mod
           cache: false
       - name: Build bundled FFmpeg
+        env:
+          FAUTEUIL_FFMPEG_SOURCE: ${{ runner.temp }}/ffmpeg-source.tar.xz
         run: |
           set -euo pipefail
           test "$(uname -m)" = "$FAUTEUIL_ARCH"
@@ -97,8 +100,6 @@ jobs:
           bash scripts/build-bundled-ffmpeg.sh "$FAUTEUIL_ARCH" "$runtime"
           mkdir "$runtime/bin"
           mv "$runtime/ffmpeg" "$runtime/ffprobe" "$runtime/bin/"
-      - name: Test the native catalogue and AVKit player
-        run: FAUTEUIL_TEST_FFMPEG_DIR="$RUNNER_TEMP/ffmpeg-runtime/$FAUTEUIL_ARCH/bin" make test-native
       - name: Build and verify the compiled app
         run: |
           set -euo pipefail
@@ -107,6 +108,11 @@ jobs:
             -ffmpeg-runtime "$RUNNER_TEMP/ffmpeg-runtime" -output "$app"
           FAUTEUIL_TEST_APP="$app" FAUTEUIL_TEST_ARCH="$FAUTEUIL_ARCH" \
             go test -count=1 -run '^TestPackagedPlayback$' ./internal/packaging
+      - name: Test progressive Twitch downloads with the bundled tools
+        run: |
+          tools="$RUNNER_TEMP/Fauteuil.app/Contents/Resources/runtime/$FAUTEUIL_ARCH/bin"
+          FAUTEUIL_TEST_FFMPEG="$tools/ffmpeg" FAUTEUIL_TEST_FFPROBE="$tools/ffprobe" \
+            go test -count=1 -run '^TestDownload(TwitchFixture|CancellationStopsSegmentAndRemovesPartialOutput)$' ./internal/media
       - name: Package and verify the compiled distribution
         run: |
           set -euo pipefail
@@ -120,6 +126,13 @@ jobs:
           version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist")
           cd "$destination"
           shasum -a 256 "$name.zip" > SHA256SUMS.txt
+          if [[ "$FAUTEUIL_ARCH" == arm64 ]]; then
+            manifest="$app/Contents/Resources/runtime/arm64/FFmpeg-SOURCES.txt"
+            ffmpeg_version=$(awk '/^FFmpeg / {print $2; exit}' "$manifest")
+            ffmpeg_source="ffmpeg-$ffmpeg_version.tar.xz"
+            cp "$RUNNER_TEMP/ffmpeg-source.tar.xz" "$ffmpeg_source"
+            shasum -a 256 "$ffmpeg_source" >> SHA256SUMS.txt
+          fi
           "$RUNNER_TEMP/fauteuil-dist" audit-bundle "$name.zip"
           RELEASE_TAG="v$version" "$RUNNER_TEMP/fauteuil-dist" verify "$name.zip" "$name.cdx.json"
       - uses: actions/upload-artifact@v4
@@ -129,5 +142,68 @@ jobs:
             ${{ runner.temp }}/compiled-distribution/Fauteuil-macOS-${{ matrix.package }}.zip
             ${{ runner.temp }}/compiled-distribution/Fauteuil-macOS-${{ matrix.package }}.cdx.json
             ${{ runner.temp }}/compiled-distribution/SHA256SUMS.txt
+            ${{ runner.temp }}/compiled-distribution/ffmpeg-*.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+      - name: Test the native catalogue and AVKit player
+        run: FAUTEUIL_TEST_FFMPEG_DIR="$RUNNER_TEMP/ffmpeg-runtime/$FAUTEUIL_ARCH/bin" make test-native
+  compiled-release-assets:
+    name: Assemble verified compiled release assets
+    runs-on: ubuntu-latest
+    needs: compiled-macos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Fauteuil-compiled-macOS-*
+          path: ${{ runner.temp }}/compiled-archives
+      - name: Verify the two bundles against one checksum manifest
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/compiled-archives"
+          output="$RUNNER_TEMP/compiled-release"
+          mkdir "$output"
+          go build -mod=readonly -trimpath -o "$RUNNER_TEMP/fauteuil-dist" ./cmd/fauteuil-dist
+          arm="$root/Fauteuil-compiled-macOS-Apple-Silicon"
+          source=("$arm"/ffmpeg-*.tar.xz)
+          test "${#source[@]}" -eq 1
+          cp "${source[0]}" "$output/"
+          for standard in Apple-Silicon Intel; do
+            archive="Fauteuil-macOS-$standard"
+            shard="$root/Fauteuil-compiled-macOS-$standard"
+            (cd "$shard" && sha256sum --strict -c SHA256SUMS.txt)
+            cp "$shard/$archive.zip" "$shard/$archive.cdx.json" "$output/"
+          done
+          cd "$output"
+          arm_bom="Fauteuil-macOS-Apple-Silicon.cdx.json"
+          intel_bom="Fauteuil-macOS-Intel.cdx.json"
+          version=$(jq -er '.metadata.component.version' "$arm_bom")
+          build='.metadata.component.properties[] | select(.name=="fauteuil:build") | .value'
+          arm_build=$(jq -er "$build" "$arm_bom")
+          intel_build=$(jq -er "$build" "$intel_bom")
+          test "$arm_build" = "$intel_build"
+          source_name=$(basename "${source[0]}")
+          source_digest=$(sha256sum "$source_name" | cut -d ' ' -f1)
+          sha256sum Fauteuil-macOS-Apple-Silicon.zip Fauteuil-macOS-Intel.zip "$source_name" > SHA256SUMS.txt
+          for standard in Apple-Silicon Intel; do
+            archive="Fauteuil-macOS-$standard"
+            "$RUNNER_TEMP/fauteuil-dist" audit-bundle "$archive.zip"
+            RELEASE_TAG="v$version" "$RUNNER_TEMP/fauteuil-dist" verify "$archive.zip" "$archive.cdx.json"
+            cpu=arm64
+            if [[ "$standard" == Intel ]]; then cpu=x86_64; fi
+            ffmpeg_sources=$(unzip -p "$archive.zip" "Fauteuil.app/Contents/Resources/runtime/$cpu/FFmpeg-SOURCES.txt")
+            declared_version=$(awk '/^FFmpeg / {print $2}' <<< "$ffmpeg_sources")
+            declared_digest=$(awk '/^SHA-256: / {print $2}' <<< "$ffmpeg_sources")
+            test "$source_name" = "ffmpeg-$declared_version.tar.xz"
+            test "$source_digest" = "$declared_digest"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Fauteuil-compiled-release-assets
+          path: ${{ runner.temp }}/compiled-release/*
           if-no-files-found: error
           retention-days: 7

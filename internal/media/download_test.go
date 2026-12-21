@@ -42,11 +42,11 @@ func TestDownloadTwitchFixture(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
 	fixtures := t.TempDir()
+	// Copy encoded tracks so this fixture also runs with the bundled media tools.
+	clip := filepath.Join("..", "..", "tests", "macos", "media", "two-audio-tracks.mp4")
 	gen := exec.CommandContext(ctx, ffmpeg, "-nostdin", "-v", "error",
-		"-f", "lavfi", "-i", "testsrc=size=160x90:rate=25",
-		"-f", "lavfi", "-i", "sine=frequency=400:sample_rate=44100", "-t", "4",
-		"-pix_fmt", "yuv420p", "-c:v", "libx264", "-g", "25", "-sc_threshold", "0",
-		"-c:a", "aac", "-f", "hls", "-hls_time", "1", "-hls_list_size", "0",
+		"-i", clip, "-t", "4", "-map", "0:v:0", "-map", "0:a:0", "-c", "copy",
+		"-f", "hls", "-hls_time", "2", "-hls_list_size", "0",
 		filepath.Join(fixtures, "input.m3u8"))
 	if out, err := gen.CombinedOutput(); err != nil {
 		t.Fatalf("créer la fixture : %v (%s)", err, out)
