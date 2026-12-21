@@ -17,7 +17,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -168,7 +167,7 @@ func seedLegacyPlayback(t *testing.T, data, id, file string) {
 type fixtureService struct {
 	origin, token string
 	http          *http.Client
-	process       *os.Process
+	lifetime      io.WriteCloser
 	stopped       chan struct{}
 	err           error
 }
@@ -178,9 +177,13 @@ func startFixtureService(t *testing.T, arch, stage, data, movies string) *fixtur
 	token := rand.Text()
 	cmd := exec.CommandContext(t.Context(), "/usr/bin/arch", "-"+arch, filepath.Join(stage, "bin", "fauteuil-service"))
 	cmd.Env = append(os.Environ(), "CINEMA_DATA_DIR="+data, "CINEMA_MOVIES_DIR="+movies,
-		"CINEMA_IMPORT_TOKEN="+token, "CINEMA_PORT=0", "FAUTEUIL_RUNTIME="+stage)
+		"CINEMA_IMPORT_TOKEN="+token, "CINEMA_PORT=0", "FAUTEUIL_RUNTIME="+stage, "FAUTEUIL_LIFETIME_STDIN=1")
 	cmd.Stderr = os.Stderr
 	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lifetime, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +191,7 @@ func startFixtureService(t *testing.T, arch, stage, data, movies string) *fixtur
 		t.Fatal(err)
 	}
 	service := &fixtureService{
-		token: token, process: cmd.Process, stopped: make(chan struct{}),
+		token: token, lifetime: lifetime, stopped: make(chan struct{}),
 		http: &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
 	}
@@ -224,7 +227,7 @@ func startFixtureService(t *testing.T, arch, stage, data, movies string) *fixtur
 
 func (s *fixtureService) stop(t *testing.T) {
 	t.Helper()
-	if err := s.process.Signal(syscall.SIGTERM); err != nil {
+	if err := s.lifetime.Close(); err != nil {
 		t.Fatal(err)
 	}
 	select {

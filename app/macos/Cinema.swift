@@ -12,6 +12,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     private let atmosphere = CinemaAtmosphere()
     private let updates = AppUpdates()
     private var server: Process?
+    private var serverLifetime: FileHandle?
     private var displaySleepAssertion: Process?
     private var keyboardMonitor: Any?
     private var episodeChecks: Task<Void, Never>?
@@ -167,6 +168,10 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         }
         process.executableURL = service
         environment["FAUTEUIL_RUNTIME"] = runtime.path
+        // Closing the window process also closes this pipe after a force quit.
+        let lifetime = Pipe()
+        process.standardInput = lifetime
+        environment["FAUTEUIL_LIFETIME_STDIN"] = "1"
         #else
         let bundledPython = runtime.appendingPathComponent("bin/python3")
         let requiresBundle = Bundle.main.object(forInfoDictionaryKey: "FauteuilBundledRuntime") as? Bool == true
@@ -194,6 +199,9 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
+        #if FAUTEUIL_COMPILED_BACKEND
+        serverLifetime = lifetime.fileHandleForWriting
+        #endif
         return process
     }
 
@@ -417,6 +425,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
         episodeChecks?.cancel()
         historyChecks?.cancel()
+        try? serverLifetime?.close()
         if let server, server.isRunning { server.terminate() }
         if instanceLock >= 0 { close(instanceLock) }
     }

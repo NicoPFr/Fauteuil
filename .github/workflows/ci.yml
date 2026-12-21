@@ -133,8 +133,7 @@ jobs:
             cp "$RUNNER_TEMP/ffmpeg-source.tar.xz" "$ffmpeg_source"
             shasum -a 256 "$ffmpeg_source" >> SHA256SUMS.txt
           fi
-          "$RUNNER_TEMP/fauteuil-dist" audit-bundle "$name.zip"
-          RELEASE_TAG="v$version" "$RUNNER_TEMP/fauteuil-dist" verify "$name.zip" "$name.cdx.json"
+          RELEASE_TAG="v$version" "$RUNNER_TEMP/fauteuil-dist" verify-compiled "$name.zip" "$name.cdx.json"
       - uses: actions/upload-artifact@v4
         with:
           name: Fauteuil-compiled-macOS-${{ matrix.package }}
@@ -145,6 +144,10 @@ jobs:
             ${{ runner.temp }}/compiled-distribution/ffmpeg-*.tar.xz
           if-no-files-found: error
           retention-days: 7
+      - name: Launch the packaged app and verify its local service
+        run: |
+          FAUTEUIL_TEST_APP_BOOT=1 FAUTEUIL_TEST_APP="$RUNNER_TEMP/Fauteuil.app" FAUTEUIL_TEST_ARCH="$FAUTEUIL_ARCH" \
+            go test -count=1 -run '^TestPackagedCinemaBoot$' ./internal/packaging
       - name: Test the native catalogue and AVKit player
         run: FAUTEUIL_TEST_FFMPEG_DIR="$RUNNER_TEMP/ffmpeg-runtime/$FAUTEUIL_ARCH/bin" make test-native
   compiled-release-assets:
@@ -191,8 +194,7 @@ jobs:
           sha256sum Fauteuil-macOS-Apple-Silicon.zip Fauteuil-macOS-Intel.zip "$source_name" > SHA256SUMS.txt
           for standard in Apple-Silicon Intel; do
             archive="Fauteuil-macOS-$standard"
-            "$RUNNER_TEMP/fauteuil-dist" audit-bundle "$archive.zip"
-            RELEASE_TAG="v$version" "$RUNNER_TEMP/fauteuil-dist" verify "$archive.zip" "$archive.cdx.json"
+            RELEASE_TAG="v$version" "$RUNNER_TEMP/fauteuil-dist" verify-compiled "$archive.zip" "$archive.cdx.json"
             cpu=arm64
             if [[ "$standard" == Intel ]]; then cpu=x86_64; fi
             ffmpeg_sources=$(unzip -p "$archive.zip" "Fauteuil.app/Contents/Resources/runtime/$cpu/FFmpeg-SOURCES.txt")

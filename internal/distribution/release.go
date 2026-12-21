@@ -34,6 +34,11 @@ type component struct {
 	Version    string     `json:"version"`
 	Hashes     []hash     `json:"hashes"`
 	Properties []property `json:"properties"`
+	Evidence   struct {
+		Occurrences []struct {
+			Location string `json:"location"`
+		} `json:"occurrences"`
+	} `json:"evidence"`
 }
 
 type hash struct {
@@ -169,6 +174,10 @@ func readLimited(in io.Reader, limit int64) ([]byte, error) {
 
 // VerifyArchive checks the named archive against its SHA-256 manifest and optional SBOM.
 func VerifyArchive(archive, bomName, tag string) (string, error) {
+	return verifyArchive(archive, bomName, tag, nil)
+}
+
+func verifyArchive(archive, bomName, tag string, inspect func(io.ReaderAt, int64, releasePackage) error) (string, error) {
 	name := filepath.Base(archive)
 	manifest, err := readFile(filepath.Join(filepath.Dir(archive), "SHA256SUMS.txt"), 1<<20)
 	if err != nil {
@@ -223,6 +232,11 @@ func VerifyArchive(archive, bomName, tag string) (string, error) {
 		}
 		if cinemaSHA != bom.cinemaSHA {
 			return "", fmt.Errorf("%s contient une autre empreinte Cinema", bom.bomName)
+		}
+		if inspect != nil {
+			if err := inspect(file, info.Size(), bom); err != nil {
+				return "", err
+			}
 		}
 	}
 	return actual, nil

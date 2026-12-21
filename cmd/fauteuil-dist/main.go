@@ -22,15 +22,22 @@ func main() {
 }
 
 func run(ctx context.Context, args []string) error {
-	if len(args) == 2 || len(args) == 3 && args[0] == "verify" {
+	if len(args) == 2 || len(args) == 3 && (args[0] == "verify" || args[0] == "verify-compiled") {
 		tag := os.Getenv("RELEASE_TAG")
 		switch args[0] {
-		case "verify":
+		case "verify", "verify-compiled":
 			var bom string
 			if len(args) == 3 {
 				bom = args[2]
 			}
-			digest, err := distribution.VerifyArchive(args[1], bom, tag)
+			verify := distribution.VerifyArchive
+			if args[0] == "verify-compiled" {
+				if bom == "" {
+					return errors.New("verify-compiled exige le SBOM du bundle")
+				}
+				verify = distribution.VerifyCompiledArchive
+			}
+			digest, err := verify(args[1], bom, tag)
 			if err == nil {
 				fmt.Printf("%s vérifié (%s)\n", filepath.Base(args[1]), digest)
 			}
@@ -58,5 +65,5 @@ func run(ctx context.Context, args []string) error {
 			return distribution.SyncGLPI(ctx, args[1], tag, os.Stdout)
 		}
 	}
-	return errors.New("usage : fauteuil-dist verify ARCHIVE [SBOM] | audit-bundle APP_OU_ZIP | dependency-track DOSSIER | glpi DOSSIER")
+	return errors.New("usage : fauteuil-dist verify ARCHIVE [SBOM] | verify-compiled ARCHIVE SBOM | audit-bundle APP_OU_ZIP | dependency-track DOSSIER | glpi DOSSIER")
 }

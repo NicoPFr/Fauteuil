@@ -155,11 +155,15 @@ func auditZIP(artifact string) ([]BundleIssue, error) {
 		return nil, err
 	}
 	defer func() { _ = archive.Close() }()
+	return auditZIPEntries(archive.File)
+}
+
+func auditZIPEntries(files []*zip.File) ([]BundleIssue, error) {
 	var app string
 	var cinema bool
 	var issues []BundleIssue
 	seen := make(map[string]bool)
-	for _, file := range archive.File {
+	for _, file := range files {
 		name := strings.TrimSuffix(file.Name, "/")
 		if !fs.ValidPath(name) || name == "." || strings.ContainsAny(name, "\\\x00") {
 			return nil, fmt.Errorf("chemin ZIP invalide %q", file.Name)
@@ -194,6 +198,7 @@ func auditZIP(artifact string) ([]BundleIssue, error) {
 			cinema = file.Mode().IsRegular() && file.Mode().Perm()&0o111 != 0
 		}
 		var reason string
+		var err error
 		switch {
 		case interpretedName(path.Base(rest)):
 			reason = "fichier ou runtime interprété"

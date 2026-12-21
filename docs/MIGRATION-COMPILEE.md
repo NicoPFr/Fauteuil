@@ -138,6 +138,10 @@ Le job d’assemblage attend les deux suites natives. Il vérifie que les SBOM
 décrivent la même version et le même build, que la source de FFmpeg correspond
 aux deux bundles et que chaque archive valide son empreinte dans le manifeste
 commun. L’artefact d’assemblage est réservé aux essais de distribution.
+Le bloc d’assemblage a été exécuté localement sur les deux archives
+produites par GitHub et a validé leurs empreintes avec la source FFmpeg.
+Le test natif Intel sur le runner macOS 26 a échoué et le job d’assemblage
+hébergé attend sa réussite.
 
 L’audit Go détectait deux avis dans le module réseau à la version 0.63.0.
 La mise à jour vers 0.64.0 résout ces avis. Les tests Go et le nouvel audit
@@ -164,3 +168,9 @@ Un test maintient un transfert Twitch ouvert dans le service Go et vérifie
 qu’une autre vidéo hors ligne reste lisible par requête HTTP Range et que sa
 position s’enregistre. Un test de distribution vérifie aussi le remplacement
 atomique d’un bundle existant dans un dossier temporaire.
+
+L’essai réseau Twitch a vérifié 20 secondes d’audio et de vidéo d’un replay
+public avec les outils FFmpeg embarqués. Le test du bundle ferme le canal
+ouvert par le lanceur et confirme que le service s’arrête proprement. La CI
+vérifie aussi le démarrage du service depuis l’application signée dans une
+médiathèque temporaire.
