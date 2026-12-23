@@ -3,7 +3,7 @@
   <title>Fauteuil guides and releases</title>
   <subtitle>Recent Fauteuil pages and guides for macOS</subtitle>
   <id>https://nicopfr.github.io/Fauteuil/en/updates.atom</id>
-  <updated>2026-12-23T14:33:19+01:00</updated>
+  <updated>2026-12-23T14:38:45+01:00</updated>
   <link rel="self" href="https://nicopfr.github.io/Fauteuil/en/updates.atom" />
   <link rel="hub" href="https://pubsubhubbub.appspot.com/" />
   <link rel="alternate" href="https://nicopfr.github.io/Fauteuil/en/" />
@@ -14,7 +14,7 @@
     <id>https://nicopfr.github.io/Fauteuil/en/releases/</id>
     <title>Fauteuil releases and macOS compatibility</title>
     <summary>Choose the right Fauteuil release for your Mac and find release notes, checksums and downloads for Apple Silicon and Intel.</summary>
-    <updated>2026-12-23T14:33:19+01:00</updated>
+    <updated>2026-12-23T14:38:45+01:00</updated>
     <link rel="alternate" href="https://nicopfr.github.io/Fauteuil/en/releases/" />
   </entry>
   <entry>
