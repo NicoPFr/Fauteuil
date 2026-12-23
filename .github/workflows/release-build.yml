@@ -1,0 +1,209 @@
+name: Verify macOS release archives
+
+on:
+  push:
+    branches: ['release/*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: Verify the ${{ matrix.package }} release archive
+    if: github.repository == 'NicoPFr/Fauteuil' && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+            package: Apple-Silicon
+            previous_digest: be92d2dc6e6a808fe9a3ef0f8eee967024f371715610445bf6ed636c61d6c8f0
+          # macos-15-intel can fail to render SwiftUI Canvas on its virtual GPU.
+          - runner: macos-26-intel
+            arch: x86_64
+            package: Intel
+            previous_digest: f613b25a9410c0e2ac4555eb6b2c5c95d82cf8711cc56cc80bcc7bcf8a8f1696
+    env:
+      FAUTEUIL_ARCH: ${{ matrix.arch }}
+      ARCHIVE_NAME: Fauteuil-macOS-${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.13'
+      - name: Confirm the runner architecture and release branch
+        shell: bash
+        run: |
+          test "$(uname -m)" = "$FAUTEUIL_ARCH"
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' app/macos/Info.plist)
+          test "$GITHUB_REF_NAME" = "release/$version"
+          printf 'RELEASE_TAG=v%s\nFAUTEUIL_FFMPEG_SOURCE=%s\n' "$version" "$RUNNER_TEMP/ffmpeg-source.tar.xz" >> "$GITHUB_ENV"
+          sw_vers
+          uname -m
+      - name: Build the release app with the pinned bundled runtime
+        shell: bash
+        env:
+          FAUTEUIL_DESKTOP_CLIENT: ${{ secrets.FAUTEUIL_DESKTOP_CLIENT }}
+          PREVIOUS_DIGEST: ${{ matrix.previous_digest }}
+        run: |
+          client_file=$(mktemp "$RUNNER_TEMP/desktop-oauth.XXXXXX")
+          previous_archive="$RUNNER_TEMP/previous-$ARCHIVE_NAME.zip"
+          trap 'rm -f -- "$client_file" "$previous_archive"' EXIT
+          if [[ -n "$FAUTEUIL_DESKTOP_CLIENT" ]]; then
+            printf '%s' "$FAUTEUIL_DESKTOP_CLIENT" > "$client_file"
+          else
+            # Desktop apps distribute their OAuth client. Reuse the published
+            # application client after verifying the previous official archive.
+            curl -q --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+              --retry 2 --max-time 240 --output "$previous_archive" \
+              "https://github.com/NicoPFr/Fauteuil/releases/download/v1.5.33/$ARCHIVE_NAME.zip"
+            printf '%s  %s\n' "$PREVIOUS_DIGEST" "$previous_archive" | shasum -a 256 --check
+            unzip -p "$previous_archive" Fauteuil.app/Contents/Resources/google-oauth-desktop.json > "$client_file"
+          fi
+          unset FAUTEUIL_DESKTOP_CLIENT
+          FAUTEUIL_GOOGLE_OAUTH_FILE="$client_file" FAUTEUIL_REQUIRE_GOOGLE_CLIENT=1 FAUTEUIL_BUNDLE_RUNTIME=1 \
+            bash scripts/build-app.sh "$FAUTEUIL_ARCH" "$RUNNER_TEMP/build/Fauteuil.app"
+      - name: Verify the packaged archive and inventory
+        shell: bash
+        run: |
+          output="$RUNNER_TEMP/distribution"
+          mkdir "$output" "$RUNNER_TEMP/extracted"
+          archive="$output/$ARCHIVE_NAME.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$RUNNER_TEMP/build/Fauteuil.app" "$archive"
+          unzip -tq "$archive"
+          ditto -x -k "$archive" "$RUNNER_TEMP/extracted"
+          app="$RUNNER_TEMP/extracted/Fauteuil.app"
+          test "$(lipo -archs "$app/Contents/MacOS/Cinema")" = "$FAUTEUIL_ARCH"
+          codesign --verify --strict "$app"
+          test -s "$app/Contents/Resources/google-oauth-desktop.json"
+          python3 scripts/generate-sbom.py "$archive" "$output/$ARCHIVE_NAME.cdx.json"
+          runtime="$app/Contents/Resources/runtime/$FAUTEUIL_ARCH"
+          ffmpeg_version=$(awk '/^FFmpeg / {print $2; exit}' "$runtime/FFmpeg-SOURCES.txt")
+          [[ "$ffmpeg_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          cd "$output"
+          shasum -a 256 "$ARCHIVE_NAME.zip" > SHA256SUMS.txt
+          if [[ "$FAUTEUIL_ARCH" == arm64 ]]; then
+            cp "$FAUTEUIL_FFMPEG_SOURCE" "ffmpeg-$ffmpeg_version.tar.xz"
+            shasum -a 256 "ffmpeg-$ffmpeg_version.tar.xz" >> SHA256SUMS.txt
+          fi
+          python3 "$GITHUB_WORKSPACE/scripts/release-boms.py" verify "$ARCHIVE_NAME.zip" "$ARCHIVE_NAME.cdx.json"
+      - name: Launch the extracted application and verify its bundled service
+        shell: bash
+        run: |
+          scratch=$(mktemp -d "$RUNNER_TEMP/fauteuil-boot.XXXXXX")
+          app="$RUNNER_TEMP/extracted/Fauteuil.app"
+          mkdir "$scratch/Home" "$scratch/Data" "$scratch/Movies"
+          build=$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$app/Contents/Info.plist")
+          if /usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN; then
+            echo 'The local Fauteuil port is already in use.' >&2
+            exit 1
+          fi
+          HOME="$scratch/Home" CFFIXED_USER_HOME="$scratch/Home" TMPDIR="$scratch" \
+            CINEMA_DATA_DIR="$scratch/Data" CINEMA_MOVIES_DIR="$scratch/Movies" \
+            "$app/Contents/MacOS/Cinema" -deferredInstallationBuild "${RELEASE_TAG#v}.$build" > "$scratch/cinema.log" 2>&1 &
+          app_pid=$!
+          gateway_pid=''
+          # shellcheck disable=SC2329 # Called by the EXIT trap.
+          cleanup() {
+            if [[ -n "$gateway_pid" ]]; then kill "$gateway_pid" 2>/dev/null || true; fi
+            kill "$app_pid" 2>/dev/null || true
+            wait "$app_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          for ((attempt = 0; attempt < 120; attempt++)); do
+            kill -0 "$app_pid" 2>/dev/null || break
+            status=$(/usr/bin/curl -q --noproxy '*' --max-time 1 --silent --output /dev/null \
+              --write-out '%{http_code}' http://127.0.0.1:8765/api/health || true)
+            if [[ "$status" == 403 ]] && [[ -s "$scratch/Data/catalogue.sqlite3" ]]; then
+              gateway_pid=$(/usr/sbin/lsof -tiTCP:8765 -sTCP:LISTEN)
+              parent=$(/bin/ps -o ppid= -p "$gateway_pid" | tr -d '[:space:]')
+              command=$(/bin/ps -ww -o command= -p "$gateway_pid")
+              test "$parent" = "$app_pid"
+              [[ "$command" == "$app/Contents/Resources/runtime/$FAUTEUIL_ARCH/bin/python3 -m fauteuil" ]]
+              exit 0
+            fi
+            sleep 0.25
+          done
+          cat "$scratch/cinema.log" >&2
+          echo 'The extracted application did not start its local catalogue.' >&2
+          exit 1
+      - name: Test progressive downloads and native AVKit playback using the archive
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/extracted/Fauteuil.app"
+          media_bin="$app/Contents/Resources/runtime/$FAUTEUIL_ARCH/bin"
+          bash scripts/test-bundled-runtime.sh "$app" "$FAUTEUIL_ARCH"
+          FAUTEUIL_TEST_FFMPEG_DIR="$media_bin" FAUTEUIL_TEST_PYTHON="$media_bin/python3" \
+            FAUTEUIL_TEST_PYTHONPATH="$app/Contents/Resources" bash tests/macos/run.sh
+          printf '%s on macOS %s (%s) passed the application boot, download and AVKit tests.\n' \
+            "$ARCHIVE_NAME.zip" "$(sw_vers -productVersion)" "$(uname -m)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Fauteuil-verified-macOS-${{ matrix.package }}
+          path: ${{ runner.temp }}/distribution/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release-assets:
+    name: Assemble verified release assets
+    runs-on: ubuntu-24.04
+    needs: macos
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: Fauteuil-verified-macOS-*
+          path: ${{ runner.temp }}/archives
+      - name: Check both archives against the same source and version
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/archives"
+          output="$RUNNER_TEMP/release-assets"
+          mkdir "$output"
+          source=("$root/Fauteuil-verified-macOS-Apple-Silicon"/ffmpeg-*.tar.xz)
+          test "${#source[@]}" = 1
+          cp "${source[0]}" "$output/"
+          source_name=$(basename "${source[0]}")
+          for standard in Apple-Silicon Intel; do
+            archive="Fauteuil-macOS-$standard"
+            shard="$root/Fauteuil-verified-macOS-$standard"
+            (cd "$shard" && sha256sum --strict -c SHA256SUMS.txt)
+            cp "$shard/$archive.zip" "$shard/$archive.cdx.json" "$output/"
+          done
+          cd "$output"
+          version=$(jq -er '.metadata.component.version' Fauteuil-macOS-Apple-Silicon.cdx.json)
+          test "$GITHUB_REF_NAME" = "release/$version"
+          build='.metadata.component.properties[] | select(.name == "fauteuil:build") | .value'
+          test "$(jq -er "$build" Fauteuil-macOS-Apple-Silicon.cdx.json)" = "$(jq -er "$build" Fauteuil-macOS-Intel.cdx.json)"
+          source_digest=$(sha256sum "$source_name" | cut -d ' ' -f1)
+          sha256sum Fauteuil-macOS-{Apple-Silicon,Intel}.{zip,cdx.json} "$source_name" > SHA256SUMS.txt
+          for standard in Apple-Silicon Intel; do
+            archive="Fauteuil-macOS-$standard"
+            RELEASE_TAG="v$version" python3 "$GITHUB_WORKSPACE/scripts/release-boms.py" verify "$archive.zip" "$archive.cdx.json"
+            cpu=arm64
+            if [[ "$standard" == Intel ]]; then cpu=x86_64; fi
+            manifest=$(unzip -p "$archive.zip" "Fauteuil.app/Contents/Resources/runtime/$cpu/FFmpeg-SOURCES.txt")
+            declared_version=$(awk '/^FFmpeg / {print $2; exit}' <<< "$manifest")
+            declared_digest=$(awk '/^SHA-256: / {print $2; exit}' <<< "$manifest")
+            test "$source_name" = "ffmpeg-$declared_version.tar.xz"
+            test "$source_digest" = "$declared_digest"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Fauteuil-release-assets
+          path: ${{ runner.temp }}/release-assets/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

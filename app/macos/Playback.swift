@@ -24,6 +24,7 @@ final class Playback: ObservableObject {
     @Published private(set) var muted = false
     @Published private(set) var audioTracks: [AVMediaSelectionOption] = []
     @Published private(set) var captionTracks: [AVMediaSelectionOption] = []
+    @Published private(set) var preferredPreviewAsset: AVURLAsset?
 
     private let api: CatalogueAPI
     private let stallDelay: Duration
@@ -40,6 +41,7 @@ final class Playback: ObservableObject {
     private var startupDeadline: Task<Void, Never>?
     private var stallWatch: Task<Void, Never>?
     private var fileWatch: Task<Void, Never>?
+    private var completedSource: PlaybackSource?
     private var streamOutput: AVPlayerItemVideoOutput?
     private var decodedPosition: Double?
     private var userSeek: UUID?
@@ -166,6 +168,8 @@ final class Playback: ObservableObject {
         stallWatch = nil
         fileWatch?.cancel()
         fileWatch = nil
+        completedSource = nil
+        preferredPreviewAsset = nil
         clearFrameOutput()
         userSeek = nil
         player.pause()
@@ -207,8 +211,8 @@ final class Playback: ObservableObject {
                 case .readyToPlay:
                     self.updateTimeline(start)
                     let tracks = self.loadTracks(item, revision: revision)
-                    // Set the default audio rendition before the initial HLS seek.
-                    if progressive { await tracks.value }
+                    // Set the audio rendition before seeking, including when recovering into the final file.
+                    if progressive || self.chosenAudioLanguage != nil { await tracks.value }
                     guard self.sequence == revision, self.player.currentItem === item,
                           self.interruptedItem !== item else { return }
                     // An event playlist can otherwise open at its live edge, past the first frame.
@@ -337,23 +341,23 @@ final class Playback: ObservableObject {
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
                 guard let self, let item, sequence == revision, player.currentItem === item,
                       interruptedItem !== item, !finished else { return }
-                guard wantsPlayback, userSeek == nil else { continue }
                 let candidate: PlaybackSource? = try? await api.post("api/play",
                     body: ["id": id, "ready_only": true], timeout: 4)
                 guard !Task.isCancelled, sequence == revision, player.currentItem === item,
                       interruptedItem !== item, !finished else { return }
-                guard wantsPlayback, userSeek == nil, let candidate, candidate.progressive != true,
-                      let url = api.url(for: candidate.mediaUrl) else { continue }
+                guard let candidate, candidate.progressive != true,
+                      let url = api.url(for: candidate.mediaUrl),
+                      url.host == api.origin.host, url.port == api.origin.port else { continue }
                 let file = AVURLAsset(url: url)
                 let measured = try? await file.load(.duration)
                 guard !Task.isCancelled, sequence == revision, player.currentItem === item,
                       interruptedItem !== item, !finished else { return }
-                guard wantsPlayback, userSeek == nil else { continue }
-                let start = sampleStreamPosition() ?? position
-                // Verify that the finished file actually covers the current position and the remaining programme.
-                guard start.isFinite, let total = measured?.seconds, total.isFinite, total - start > 2,
+                // The completed HLS playlist stays readable. Replacing a healthy item here
+                // pauses its decoder, reloads the audio tracks and risks jumping on the new clock.
+                guard let total = measured?.seconds, total.isFinite, total > 0,
                       duration <= 0 || total >= duration - 2 else { return }
-                useCompletedFile(candidate, url: url, at: start, revision: revision)
+                completedSource = candidate
+                preferredPreviewAsset = file
                 return
             }
         }
@@ -379,10 +383,11 @@ final class Playback: ObservableObject {
                       self.interruptedItem !== item, !self.finished else { return }
                 let current = self.sampleStreamPosition() ?? item.currentTime().seconds
                 let now = ContinuousClock.now
+                let stallLimit = self.completedSource == nil ? self.stallDelay : min(self.stallDelay, .seconds(2))
                 if !self.wantsPlayback || self.userSeek != nil || (current.isFinite && abs(current - lastPosition) >= 0.05) {
                     if current.isFinite { lastPosition = current }
                     lastAdvance = now
-                } else if now - lastAdvance >= self.stallDelay {
+                } else if now - lastAdvance >= stallLimit {
                     self.recoverStream(item, from: self.checkpoint)
                     return
                 }
@@ -430,6 +435,10 @@ final class Playback: ObservableObject {
             wantsPlayback = false
             mediaControls?.end()
             error = message
+            return
+        }
+        if let file = completedSource, let asset = preferredPreviewAsset {
+            useCompletedFile(file, url: asset.url, at: start, revision: sequence)
             return
         }
         waiting = true
@@ -583,11 +592,13 @@ final class Playback: ObservableObject {
         parts.queryItems = [URLQueryItem(name: "path", value: path)]
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let url = parts.url else { return }
+        var request = URLRequest(url: url)
+        request.setValue(api.token, forHTTPHeaderField: "X-Cinema-Import")
         subtitleLoad = Task {
             for delay in progressive ? [0, 1, 3, 8] : [0] {
                 if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
                 guard sequence == revision, !Task.isCancelled else { return }
-                guard let (data, response) = try? await api.session.data(from: url),
+                guard let (data, response) = try? await api.session.data(for: request),
                       sequence == revision, !Task.isCancelled,
                       (response as? HTTPURLResponse)?.statusCode == 200,
                       let vtt = String(data: data, encoding: .utf8) else { continue }
@@ -692,6 +703,8 @@ final class Playback: ObservableObject {
         startupDeadline = nil
         fileWatch?.cancel()
         fileWatch = nil
+        completedSource = nil
+        preferredPreviewAsset = nil
         clearFrameOutput()
         player.currentItem?.cancelPendingSeeks()
         if let periodic { player.removeTimeObserver(periodic) }

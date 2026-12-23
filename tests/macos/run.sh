@@ -11,27 +11,35 @@ cleanup() {
 trap cleanup EXIT
 export CINEMA_NATIVE_UI=1 CINEMA_MOVIES_DIR="$scratch/Films" CINEMA_DATA_DIR="$scratch/Data"
 export CINEMA_IMPORT_TOKEN=native-integration PYTHONDONTWRITEBYTECODE=1
+if [[ -n "${FAUTEUIL_TEST_FFMPEG_DIR:-}" ]]; then
+  media_bin="$(cd "$FAUTEUIL_TEST_FFMPEG_DIR" && pwd -P)"
+  ffmpeg_bin="$media_bin/ffmpeg"
+  ffprobe_bin="$media_bin/ffprobe"
+else
+  ffmpeg_bin="$(command -v ffmpeg)"
+  ffprobe_bin="$(command -v ffprobe)"
+fi
+[[ -x "$ffmpeg_bin" && -x "$ffprobe_bin" ]]
+export FAUTEUIL_RUNTIME="$(cd "$(dirname "$ffmpeg_bin")/.." && pwd -P)"
 season="$CINEMA_MOVIES_DIR/Série + Démo/Saison 1"
 mkdir -p "$season"
-ffmpeg -nostdin -loglevel error -f lavfi -i color=red:s=160x90:r=12 -t 45 -c:v libx264 \
-  -pix_fmt yuv420p -movflags +faststart "$season/Épisode 1.mp4"
-cp "$season/Épisode 1.mp4" "$season/Épisode 2.mp4"
-cp "$season/Épisode 1.mp4" "$CINEMA_MOVIES_DIR/Un autre film.mp4"
+cp tests/macos/media/local.mp4 "$season/Épisode 1.mp4"
+cp tests/macos/media/local.mp4 "$season/Épisode 2.mp4"
+cp tests/macos/media/local.mp4 "$CINEMA_MOVIES_DIR/Un autre film.mp4"
 printf 'WEBVTT\n\n00:00:05.000 --> 00:00:20.000\nSous-titre de test.\n' > "$season/Épisode 1.fr.vtt"
 stream="$CINEMA_DATA_DIR/À regarder/0123456789abcdef/stream"
 mkdir -p "$stream"
-ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=s=192x108:r=12 \
-  -f lavfi -i sine=sample_rate=48000 -f lavfi -i sine=frequency=660:sample_rate=48000 \
-  -t 25 -map 0:v:0 -map 1:a:0 -map 2:a:0 -c:v libx264 -pix_fmt yuv420p -g 24 -sc_threshold 0 -c:a aac \
+"$ffmpeg_bin" -nostdin -loglevel error -i tests/macos/media/two-audio-tracks.mp4 \
+  -map 0:v:0 -map 0:a:0 -map 0:a:1 -c copy \
   -f hls -hls_time 2 -hls_playlist_type event -hls_segment_type fmp4 -hls_flags temp_file \
   -hls_fmp4_init_filename init_%v.mp4 -hls_segment_filename "$stream/segment_%v_%06d.m4s" \
   -var_stream_map 'v:0,agroup:sound,name:video a:0,agroup:sound,language:jpn,default:yes,name:a0 a:1,agroup:sound,language:fra,default:no,name:a1' \
   -master_pl_name index.m3u8 "$stream/rendition_%v.m3u8"
 # Make the completed copy available to the same recovery route as a real download.
-ffmpeg -nostdin -loglevel error -i "$stream/rendition_video.m3u8" -i "$stream/rendition_a0.m3u8" \
+"$ffmpeg_bin" -nostdin -loglevel error -i "$stream/rendition_video.m3u8" -i "$stream/rendition_a0.m3u8" \
   -i "$stream/rendition_a1.m3u8" -map 0:v -map 1:a -map 2:a -c copy \
   -metadata:s:a:0 language=jpn -metadata:s:a:1 language=fra "$stream/../fixture.mp4"
-PYTHONPATH=app python3 - "$scratch/port" <<'PY' &
+PYTHONPATH="${FAUTEUIL_TEST_PYTHONPATH:-app}" "${FAUTEUIL_TEST_PYTHON:-python3}" - "$scratch/port" <<'PY' &
 import json
 import sys
 import threading

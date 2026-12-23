@@ -234,18 +234,17 @@ struct PlayerControls: View {
     let onEditingChanged: (Bool) -> Void
     @State private var scrub: Double?
     @State private var dragging = false
+    @State private var hoverFraction: CGFloat?
+    @State private var showsRemainingTime = false
+    @StateObject private var timelinePreview = TimelinePreview()
 
     var body: some View {
         VStack(spacing: 6) {
             HStack(spacing: 8) {
                 Text(timeLabel(scrub ?? playback.position)).frame(minWidth: 35, alignment: .leading)
-                Slider(value: Binding(get: { min(max(1, playback.duration), scrub ?? playback.position) },
-                                      set: changePosition),
-                       in: 0...max(1, playback.duration), onEditingChanged: editPosition)
-                    .accessibilityLabel("Position de lecture")
-                    .accessibilityValue(timeLabel(scrub ?? playback.position))
-                    .disabled(playback.seekLimit <= 0 || playback.finished)
-                Text(timeLabel(playback.duration)).frame(minWidth: 35, alignment: .trailing)
+                GeometryReader { proxy in timeline(width: proxy.size.width) }
+                    .frame(height: 18)
+                durationControl
             }
             .font(.system(size: 11, weight: .medium, design: .monospaced))
             HStack(spacing: 6) {
@@ -285,7 +284,96 @@ struct PlayerControls: View {
             RoundedRectangle(cornerRadius: 16).strokeBorder(CinemaPalette.frame).allowsHitTesting(false)
         }
         .shadow(color: .black.opacity(0.35), radius: 15, y: 4)
-        .onDisappear { scrub = nil }
+        .onDisappear {
+            if hoverFraction != nil || dragging { onEditingChanged(false) }
+            hoverFraction = nil
+            scrub = nil
+            dragging = false
+        }
+    }
+
+    private var durationControl: some View {
+        let seconds = showsRemainingTime ? playback.duration - (scrub ?? playback.position) : playback.duration
+        let value = (showsRemainingTime ? "−" : "") + timeLabel(seconds)
+        let action = showsRemainingTime ? "Afficher la durée totale" : "Afficher le temps restant"
+        return Button {
+            showsRemainingTime.toggle()
+        } label: {
+            Text(value).frame(minWidth: 35, alignment: .trailing)
+        }
+        .buttonStyle(.plain)
+        .help(action)
+        .accessibilityLabel(action)
+        .accessibilityValue(value)
+    }
+
+    private func timeline(width: CGFloat) -> some View {
+        let duration = max(1, playback.duration)
+        let enabled = playback.seekLimit > 0 && !playback.finished
+        let hoverTime = hoverFraction.map { min(Double($0) * duration, playback.seekLimit) }
+        let seconds = enabled ? (dragging ? scrub ?? hoverTime : hoverTime) : nil
+        let request = seconds.flatMap { previewRequest(at: $0, duration: duration) }
+
+        return Slider(value: Binding(get: { min(duration, scrub ?? playback.position) }, set: changePosition),
+                      in: 0...duration, onEditingChanged: editPosition)
+            .accessibilityLabel("Position de lecture")
+            .accessibilityValue(timeLabel(scrub ?? playback.position))
+            .disabled(!enabled)
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let point) where enabled && width > 0:
+                    if hoverFraction == nil { onEditingChanged(true) }
+                    hoverFraction = min(1, max(0, point.x / width))
+                default:
+                    if hoverFraction != nil && !dragging { onEditingChanged(false) }
+                    hoverFraction = nil
+                }
+            }
+            .overlay(alignment: .topLeading) {
+                if let seconds, width > 0 {
+                    let fraction = dragging ? CGFloat(seconds / duration) : hoverFraction ?? 0
+                    let image = request.flatMap { timelinePreview.image(for: $0) }
+                    timelineTooltip(seconds: seconds, image: image, width: width, fraction: fraction)
+                }
+            }
+            .task(id: request?.key) {
+                if let request { await timelinePreview.load(request) }
+            }
+    }
+
+    private func previewRequest(at seconds: Double, duration: Double) -> TimelinePreview.Request? {
+        // The progressive playlist has no I-frame rendition. Use its finished
+        // file when available, while leaving the playing item untouched.
+        guard seconds.isFinite, duration.isFinite,
+              let asset = playback.preferredPreviewAsset ?? (playback.player.currentItem?.asset as? AVURLAsset),
+              asset.url.pathExtension.lowercased() != "m3u8" else { return nil }
+        let sample = Int(min(864_000, max(0, min(seconds, duration - 0.2))) / 2) * 2
+        return TimelinePreview.Request(asset: asset, second: sample)
+    }
+
+    private func timelineTooltip(seconds: Double, image: CGImage?, width: CGFloat, fraction: CGFloat) -> some View {
+        let frameWidth = min(190, width)
+        let frameHeight = frameWidth * 9 / 16
+        let center = min(width - frameWidth / 2, max(frameWidth / 2, width * fraction))
+        return ZStack(alignment: .bottom) {
+            if let image {
+                Image(decorative: image, scale: 1)
+                    .resizable().scaledToFit()
+                    .frame(width: frameWidth, height: frameHeight)
+                    .background(.black, in: RoundedRectangle(cornerRadius: 7))
+                    .clipShape(RoundedRectangle(cornerRadius: 7))
+                    .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(CinemaPalette.frame) }
+            }
+            Text(timeLabel(seconds))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(.black.opacity(0.82), in: Capsule())
+                .padding(.bottom, image == nil ? 0 : 5)
+        }
+        .frame(width: frameWidth, height: frameHeight, alignment: .bottom)
+        .offset(x: center - frameWidth / 2, y: -frameHeight - 8)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var tracks: some View {
@@ -337,7 +425,7 @@ struct PlayerControls: View {
 
     private func editPosition(_ editing: Bool) {
         dragging = editing
-        onEditingChanged(editing)
+        onEditingChanged(editing || hoverFraction != nil)
         if !editing, let target = scrub { commitPosition(target) }
     }
 
@@ -367,5 +455,61 @@ struct PlayerControls: View {
         let time = seconds.isFinite ? Int(min(864_000, max(0, seconds))) : 0
         if time >= 3_600 { return String(format: "%d:%02d:%02d", time / 3_600, time / 60 % 60, time % 60) }
         return String(format: "%d:%02d", time / 60, time % 60)
+    }
+}
+
+@MainActor
+private final class TimelinePreview: ObservableObject {
+    struct Request {
+        struct Key: Equatable {
+            let asset: ObjectIdentifier
+            let second: Int
+        }
+
+        let asset: AVAsset
+        let second: Int
+        var key: Key { Key(asset: ObjectIdentifier(asset), second: second) }
+    }
+
+    @Published private var frames: [Int: CGImage] = [:]
+    private var asset: AVAsset?
+    private var order: [Int] = []
+
+    func image(for request: Request) -> CGImage? {
+        asset === request.asset ? frames[request.second] : nil
+    }
+
+    func load(_ request: Request) async {
+        guard !Task.isCancelled else { return }
+        if asset !== request.asset {
+            asset = request.asset
+            order.removeAll()
+            frames.removeAll()
+        }
+        guard frames[request.second] == nil else { return }
+
+        do {
+            // The view cancels this task as the pointer crosses sampled times.
+            try await Task.sleep(for: .milliseconds(90))
+            try Task.checkCancellation()
+            let generator = AVAssetImageGenerator(asset: request.asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 320, height: 180)
+            let tolerance = CMTime(seconds: 0.6, preferredTimescale: 600)
+            generator.requestedTimeToleranceBefore = tolerance
+            generator.requestedTimeToleranceAfter = tolerance
+            let time = CMTime(seconds: Double(request.second), preferredTimescale: 600)
+            let result = try await withTaskCancellationHandler {
+                try await generator.image(at: time)
+            } onCancel: {
+                generator.cancelAllCGImageGeneration()
+            }
+            guard !Task.isCancelled, asset === request.asset else { return }
+            if order.count == 32 { frames.removeValue(forKey: order.removeFirst()) }
+            order.append(request.second)
+            frames[request.second] = result.image
+        } catch {
+            // The timestamp remains available if a frame cannot be decoded.
+        }
     }
 }

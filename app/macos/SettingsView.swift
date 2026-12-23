@@ -193,29 +193,57 @@ struct PlayerScreen: View {
     @ObservedObject var playback: Playback
 
     @StateObject private var visibility = PlayerControlsVisibility()
+    @State private var expandsFinalFrame = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var opening: Bool { model.openingVideo != nil || (playback.waiting && !playback.hasStarted) }
+    private var showsEnding: Bool { playback.finished && !opening && playback.error == nil && !expandsFinalFrame }
+    private var leadSuggestion: Video? { playback.next ?? playback.recommendations.first }
     private var canAutoHide: Bool { playback.playing && !opening && !playback.finished && playback.error == nil }
     private var controlsVisible: Bool { visibility.visible || !canAutoHide }
 
     var body: some View {
-        ZStack {
-            Color.black
-            NativeVideoView(player: playback.player)
-            if opening {
-                PlaybackIntro(api: model.api, artwork: video.thumbnail).allowsHitTesting(false)
-                Color.clear.overlay(alignment: .topLeading) {
-                    Button { Task { await model.closePlayer() } } label: {
-                        Image(systemName: "chevron.left").frame(width: 36, height: 36)
+        GeometryReader { geometry in
+            let size = geometry.size
+            let margin: CGFloat = size.width < 660 ? 16 : 28
+            let insetWidth = min(236, size.width * 0.34, size.height * 0.48)
+            let insetHeight = insetWidth * 9 / 16
+            ZStack(alignment: .topLeading) {
+                Color.black
+                if showsEnding { endingBackdrop }
+                NativeVideoView(player: playback.player)
+                    .frame(width: showsEnding ? insetWidth : size.width,
+                           height: showsEnding ? insetHeight : size.height)
+                    .background {
+                        if showsEnding { Cover(api: model.api, path: video.thumbnail) }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Revenir à la fiche")
-                    .padding(16)
+                    .clipShape(RoundedRectangle(cornerRadius: showsEnding ? 8 : 0))
+                    .overlay { if showsEnding { expandFinalFrameButton } }
+                    .padding(showsEnding ? margin : 0)
+                if opening {
+                    PlaybackIntro(api: model.api, artwork: video.thumbnail).allowsHitTesting(false)
+                    Color.clear.overlay(alignment: .topLeading) {
+                        Button { Task { await model.closePlayer() } } label: {
+                            Image(systemName: "chevron.left").frame(width: 36, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Revenir à la fiche")
+                        .padding(16)
+                    }
+                } else if showsEnding {
+                    endScreen.frame(maxWidth: 650, maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(.top, margin + insetHeight + 14)
+                        .padding([.horizontal, .bottom], margin)
+                } else if playback.finished && playback.error == nil {
+                    Button("Afficher les suggestions") { expandsFinalFrame = false }
+                        .buttonStyle(CinemaButtonStyle(prominent: false))
+                        .padding(margin)
+                } else {
+                    playbackFeedback.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            } else {
-                playbackFeedback
             }
+            .frame(width: size.width, height: size.height)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: showsEnding)
         }
         .background {
             PlayerPointerTracking(hideCursor: canAutoHide && !visibility.visible,
@@ -241,6 +269,9 @@ struct PlayerScreen: View {
             visibility.reset()
             if canAutoHide { visibility.reveal() }
         }
+        .onChange(of: playback.finished) { finished in
+            if !finished { expandsFinalFrame = false }
+        }
         .onDisappear { visibility.reset() }
     }
 
@@ -263,12 +294,6 @@ struct PlayerScreen: View {
             }
             .padding(24)
             .background(CinemaPalette.panel, in: RoundedRectangle(cornerRadius: 12))
-        } else if playback.finished {
-            ZStack(alignment: .bottomTrailing) {
-                LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-                endScreen.padding(20)
-            }
         } else if playback.waiting {
             ProgressView().controlSize(.large).allowsHitTesting(false).accessibilityLabel("Mise en mémoire tampon")
         }
@@ -285,63 +310,89 @@ struct PlayerScreen: View {
             endContent.fixedSize(horizontal: false, vertical: true)
             ScrollView { endContent }
         }
-        .frame(maxWidth: 370, alignment: .leading)
-        .padding(18)
-        .background {
-            if playback.next == nil && playback.recommendations.isEmpty {
-                TheatreBackdrop()
-            } else {
-                CinemaPalette.stage
+    }
+
+    private var endingBackdrop: some View {
+        ZStack {
+            AuditoriumBackdrop()
+            if let artwork = leadSuggestion?.thumbnail ?? video.thumbnail {
+                Cover(api: model.api, path: artwork, size: .feature)
             }
+            LinearGradient(colors: [.black.opacity(0.80), .black.opacity(0.36), .clear],
+                           startPoint: .leading, endPoint: .trailing)
+            LinearGradient(colors: [.clear, .black.opacity(0.24), .black.opacity(0.95)],
+                           startPoint: .top, endPoint: .bottom)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 9))
-        .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(CinemaPalette.frame).allowsHitTesting(false) }
+        .accessibilityHidden(true).allowsHitTesting(false)
+    }
+
+    private var expandFinalFrameButton: some View {
+        Button {
+            playback.stopAutoplay()
+            expandsFinalFrame = true
+        } label: {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(.white.opacity(0.38))
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .padding(8).background(.black.opacity(0.75), in: Circle()).padding(6)
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Agrandir le lecteur")
+        .accessibilityLabel("Agrandir le lecteur du programme terminé")
     }
 
     private var endContent: some View {
-        VStack(alignment: .leading, spacing: 13) {
-            if let next = playback.next {
-                HStack(spacing: 9) {
-                    Rectangle().fill(CinemaPalette.brass).frame(width: 22, height: 1).accessibilityHidden(true)
-                    Text("Épisode suivant")
-                        .font(.system(size: 10, weight: .semibold)).tracking(2)
-                        .textCase(.uppercase).foregroundStyle(CinemaPalette.copper)
+        VStack(alignment: .leading, spacing: 10) {
+            if let suggestion = leadSuggestion {
+                Text(playback.next == nil ? "À regarder ensuite" : "Épisode suivant")
+                    .font(.caption.weight(.semibold)).tracking(1.6)
+                    .textCase(.uppercase).foregroundStyle(CinemaPalette.copper)
+                Text(suggestion.title).font(CinemaPalette.display(44)).lineLimit(2).minimumScaleFactor(0.7)
+                    .accessibilityAddTraits(.isHeader)
+                let context = suggestion.episodeLabel ?? suggestion.context
+                if !context.isEmpty {
+                    Text(context).font(.callout.weight(.medium)).lineLimit(1).foregroundStyle(.white.opacity(0.82))
                 }
-                HStack(alignment: .top, spacing: 12) {
-                    Cover(api: model.api, path: next.thumbnail)
-                        .frame(width: 108, height: 61).clipShape(RoundedRectangle(cornerRadius: 5))
-                    Text(next.title).font(CinemaPalette.display(26)).lineLimit(3).layoutPriority(1)
-                }
-                if let episode = next.episodeLabel {
-                    Text(episode).font(.caption.weight(.medium)).foregroundStyle(CinemaPalette.quiet)
+                if let description = suggestion.description?.trimmingCharacters(in: .whitespacesAndNewlines), !description.isEmpty {
+                    Text(description).font(.callout).lineLimit(2).foregroundStyle(.white.opacity(0.86))
                 }
                 if let seconds = playback.countdown {
                     ProgressView("Lecture dans \(seconds) s", value: Double(Playback.autoplayDelay - seconds),
                                  total: Double(Playback.autoplayDelay))
-                        .font(.callout).monospacedDigit()
+                        .font(.callout).monospacedDigit().frame(maxWidth: 280)
                 }
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 8) { endActions(next) }.fixedSize(horizontal: true, vertical: false)
-                    VStack(alignment: .leading, spacing: 8) { endActions(next) }
+                    HStack(spacing: 10) { endActions(suggestion) }.fixedSize(horizontal: true, vertical: false)
+                    VStack(alignment: .leading, spacing: 8) { endActions(suggestion) }
                 }
-            } else if playback.recommendations.isEmpty {
-                Text("Fin de la lecture").font(CinemaPalette.display(33))
+            } else {
+                Text("Fin de la lecture").font(CinemaPalette.display(38)).accessibilityAddTraits(.isHeader)
             }
-            if !playback.recommendations.isEmpty {
-                sectionHeading("À regarder ensuite")
-                ForEach(playback.recommendations) { suggestion in
-                    Button { playback.onNext?(suggestion) } label: {
-                        HStack(spacing: 9) {
-                            Cover(api: model.api, path: suggestion.thumbnail)
-                                .frame(width: 68, height: 38)
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                            Text(suggestion.title).lineLimit(2)
-                            Spacer(minLength: 0)
-                            Image(systemName: "play.fill").font(.caption)
+            let alternatives = playback.recommendations.filter { $0.id != leadSuggestion?.id }
+            if !alternatives.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(alternatives) { suggestion in
+                            Button { playback.onNext?(suggestion) } label: {
+                                HStack(spacing: 7) {
+                                    Cover(api: model.api, path: suggestion.thumbnail)
+                                        .frame(width: 58, height: 34)
+                                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                                    Text(suggestion.title).font(.caption).lineLimit(2)
+                                        .frame(width: 99, alignment: .leading)
+                                }
+                                .padding(5)
+                                .background(.black.opacity(0.46), in: RoundedRectangle(cornerRadius: 6))
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
                         }
-                        .contentShape(Rectangle())
-                    }.buttonStyle(.plain)
+                    }
                 }
+                .accessibilityLabel("Autres suggestions")
             }
             HStack(spacing: 16) {
                 Button("Revoir") {
@@ -349,12 +400,15 @@ struct PlayerScreen: View {
                     model.play(video, from: 0, playlist: model.collection?.playlistID, fromEnd: true)
                 }
                 Button("Revenir à la fiche") { Task { await model.closePlayer() } }
-            }.buttonStyle(.plain).foregroundStyle(CinemaPalette.quiet)
+            }.buttonStyle(.plain).font(.callout.weight(.medium)).foregroundStyle(.white.opacity(0.83))
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func endActions(_ next: Video) -> some View {
-        ProjectionPlayButton(title: "Lire l’épisode suivant") { playback.onNext?(next) }
+    @ViewBuilder private func endActions(_ suggestion: Video) -> some View {
+        let title = playback.next != nil ? "Lire l’épisode suivant"
+            : ((suggestion.start ?? 0) > 0 ? "Reprendre" : "Lire")
+        ProjectionPlayButton(title: title) { playback.onNext?(suggestion) }
         if playback.countdown != nil {
             Button("Annuler le décompte", action: playback.stopAutoplay)
                 .buttonStyle(CinemaButtonStyle(prominent: false))

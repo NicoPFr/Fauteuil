@@ -107,12 +107,11 @@ class ProgressiveDownloadTest(unittest.TestCase):
             stage = root / 'job'
             stage.mkdir()
             source = root / 'fixture.mp4'
+            media = Path(__file__).resolve().parents[1] / 'macos' / 'media' / 'two-audio-tracks.mp4'
             subprocess.run([
                 os.environ.get('FAUTEUIL_FIXTURE_FFMPEG', 'ffmpeg'), '-nostdin', '-hide_banner', '-loglevel', 'error',
-                '-f', 'lavfi', '-i', 'color=size=160x90:rate=12',
-                '-f', 'lavfi', '-i', 'sine=sample_rate=48000', '-t', '4',
-                '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '24',
-                '-c:a', 'aac', '-movflags', '+faststart', str(source)
+                '-i', str(media), '-t', '4', '-map', '0:v:0', '-map', '0:a:0',
+                '-c', 'copy', '-movflags', '+faststart', str(source)
             ], check=True)
             original = source.read_bytes()
             handler = functools.partial(QuietServer, directory=str(root))

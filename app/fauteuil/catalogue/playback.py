@@ -17,13 +17,17 @@ def offline(item):
     return bool(item.get("local") or item.get("downloaded"))
 
 
-def playable(item):
+def resume_position(item):
     progress = item.get("progress") or {}
     current = progress.get("current") or 0
     remaining = (progress.get("duration") or 0) - current
     last_watched = max(item.get("finished_at") or 0, item.get("youtube_watched_at") or 0)
     recent_progress = not last_watched or (progress.get("updated") or 0) > last_watched
-    result = dict(item, start=current if recent_progress and remaining > 30 else 0)
+    return current if recent_progress and remaining > 30 else 0
+
+
+def playable(item):
+    result = dict(item, start=resume_position(item))
     if item.get("local") and item.get("path"):
         result.update(playback_source(item["path"]))
         result["subtitle_url"] = "/api/subtitle?" + urlencode({"path": item["path"]})
@@ -68,11 +72,16 @@ def recommendations(items, current, *, excluded=None, limit=4, themed_only=False
         other_channel_id = item.get("channel_id")
         same_channel = (
             channel_id == other_channel_id if channel_id and other_channel_id
-            else bool(channel and channel != "youtube" and channel == normalized(item.get("channel")))
+            else bool(channel and channel not in {"youtube", "sur cet appareil"}
+                      and channel == normalized(item.get("channel")))
         )
-        rank = (offline(current) and not offline(item), ident in completed,
-                -len(shared_tags), -len(shared_topics), not same_channel, not item.get("watchlisted"),
-                not offline(item), not item.get("thumbnail"), item["title"].casefold())
+        resumable = not item.get("resume_hidden") and resume_position(item) > 5
+        updated = (item.get("progress") or {}).get("updated") if resumable else None
+        activity = max(updated or 0, item.get("added_at") or 0)
+        rank = (offline(current) and not offline(item), ident in completed and not resumable,
+                -len(shared_tags), -len(shared_topics), not same_channel, not resumable,
+                not item.get("watchlisted"), not offline(item), not item.get("thumbnail"),
+                -activity, item["title"].casefold())
         ranked.append((rank, item))
 
     selected = {}

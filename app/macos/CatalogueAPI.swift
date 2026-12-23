@@ -120,7 +120,10 @@ struct PlaybackSource: Decodable {
     let duration: Double?
     let progressive: Bool?
 }
-struct DownloadStatus: Decodable { let percent: Double? }
+struct DownloadStatus: Decodable {
+    let active: Bool?
+    let percent: Double?
+}
 struct NextVideo: Decodable {
     let next: Video?
     let recommendations: [Video]?

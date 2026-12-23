@@ -12,6 +12,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     private let atmosphere = CinemaAtmosphere()
     private let updates = AppUpdates()
     private var server: Process?
+    private var displaySleepAssertion: Process?
     private var keyboardMonitor: Any?
     private var episodeChecks: Task<Void, Never>?
     private var historyChecks: Task<Void, Never>?
@@ -71,6 +72,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     }
 
     private func startApplication() {
+        startDisplaySleepAssertion()
         model.playback.mediaControls = PlayerMediaControls(playback: model.playback)
         atmosphere.advanceCalendar(forceIcon: true)
         EpisodeAlertCenter.systemCenter?.delegate = self
@@ -80,6 +82,18 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
             startCatalogue()
             await checkForUpdates(manual: false)
         }
+    }
+
+    private func startDisplaySleepAssertion() {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/caffeinate")
+        process.arguments = ["-d", "-w", String(getpid())]
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        // The PID binding also releases the assertion if Fauteuil exits unexpectedly.
+        try? process.run()
+        displaySleepAssertion = process
     }
 
     private func startCatalogue() {
@@ -390,6 +404,7 @@ final class CinemaApp: NSObject, NSApplicationDelegate, NSWindowDelegate, UNUser
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if let displaySleepAssertion, displaySleepAssertion.isRunning { displaySleepAssertion.terminate() }
         if let keyboardMonitor { NSEvent.removeMonitor(keyboardMonitor) }
         episodeChecks?.cancel()
         historyChecks?.cancel()

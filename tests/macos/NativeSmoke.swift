@@ -391,16 +391,27 @@ struct NativeSmoke {
         try require(abs(frozen.position - lastFrame) < 1.25, "La reprise a dépassé la dernière image affichée.")
         await frozen.close()
 
-        let ready = Playback(api: api)
+        let ready = Playback(api: api, stallDelay: .milliseconds(1300))
         ready.setVolume(0)
         window.contentView = VideoSurface(player: ready.player)
         let readyVideo = try JSONDecoder().decode(Video.self, from: Data(#"{"id":"readyVideo1","title":"Fichier terminé"}"#.utf8))
-        ready.open(readyVideo, source: source, start: 15, playlist: nil, preferences: preferences)
-        try await until("Le fichier terminé doit prendre le relais du flux avant le blocage.") {
-            ready.playing && ready.position >= 18
-                && (ready.player.currentItem?.asset as? AVURLAsset)?.url.path == "/api/media"
+        ready.open(readyVideo, source: source, start: 8, playlist: nil, preferences: preferences)
+        try await until("Le flux doit démarrer avant la disponibilité du fichier terminé.") {
+            ready.playing && ready.position >= 8
         }
-        try require(!ready.finished && ready.error == nil, "Le basculement vers le fichier a interrompu la lecture.")
+        let liveItem = ready.player.currentItem
+        try await until("Le fichier terminé doit être disponible pour les aperçus et la reprise.") {
+            ready.preferredPreviewAsset != nil
+        }
+        try require(liveItem === ready.player.currentItem && ready.playing && ready.position > 10 && ready.audioTracks.count == 2,
+                    "La fin du téléchargement a remplacé le flux ou interrompu la lecture.")
+        ready.player.pause()
+        let pausedAt = ready.player.currentTime().seconds
+        try await until("Un blocage doit reprendre rapidement sur le fichier terminé.") {
+            ready.playing && (ready.player.currentItem?.asset as? AVURLAsset)?.url.path == "/api/media"
+        }
+        try require(abs(ready.position - pausedAt) < 1.25 && !ready.finished && ready.error == nil,
+                    "La reprise du fichier terminé a sauté des images ou interrompu la lecture.")
         await ready.close()
         window.orderOut(nil)
     }
@@ -737,6 +748,11 @@ struct NativeSmoke {
         }
         try require(model.playing?.id == second.id && model.playback.countdown == nil,
                     "La fin de série doit laisser le choix dans le lecteur.")
+        try await until("Le lecteur terminé ne s’affiche pas en vignette devant les suggestions.") {
+            window.layoutIfNeeded()
+            guard let inset = videoSurface(in: view, matching: { $0.videoLayer.player === model.playback.player }) else { return false }
+            return inset.bounds.width > 0 && inset.bounds.width < view.bounds.width / 2
+        }
         await model.closePlayer()
         for width in [480.0, 800, 1280] {
             view.frame.size.width = width

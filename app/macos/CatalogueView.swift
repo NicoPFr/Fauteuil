@@ -617,7 +617,14 @@ struct CatalogueView: View {
                 }
             }
             .disabled(model.preparing)
-            if model.offlineDownloadID == video.id { OfflineDownloadProgress(percentage: model.percentage) }
+            if model.offlineDownloadID == video.id {
+                OfflineDownloadProgress(percentage: model.percentage)
+            } else if let error = model.offlineDownloadErrors[video.id] {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.caption)
+                    .foregroundStyle(CinemaPalette.quiet)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -635,8 +642,15 @@ struct CatalogueView: View {
         }.buttonStyle(CinemaButtonStyle(prominent: false))
 
         if video.local != true && video.kept != true {
-            Button { Task { await model.keepOffline(video) } } label: { Label("Garder hors ligne", systemImage: "arrow.down") }
-                .buttonStyle(CinemaButtonStyle(prominent: false))
+            let active = model.offlineDownloadID == video.id
+            let queued = model.queuedOfflineDownloadIDs.contains(video.id)
+            Button { Task { await model.keepOffline(video) } } label: {
+                if queued { Label("En attente", systemImage: "clock") }
+                else if active { Label("Téléchargement…", systemImage: "arrow.down") }
+                else { Label("Garder hors ligne", systemImage: "arrow.down") }
+            }
+            .buttonStyle(CinemaButtonStyle(prominent: false))
+            .disabled(active || queued)
         } else if video.downloaded == true {
             Button { removal = video } label: { Label("Retirer le téléchargement", systemImage: "trash") }
                 .buttonStyle(CinemaButtonStyle(prominent: false))
