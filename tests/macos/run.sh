@@ -103,8 +103,11 @@ cp app/macos/Info.plist "$test_app/Info.plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleExecutable native-smoke' "$test_app/Info.plist"
 cp branding/ouverture-fauteuil.{jpg,mp4} "$test_app/Resources/"
 ditto branding/seasonal-icons "$test_app/Resources/seasonal-icons"
-swiftc -parse-as-library -target "$(uname -m)-apple-macos13.0" \
+echo "Compiling the native playback tests for $(uname -m)"
+swiftc -parse-as-library -whole-module-optimization -num-threads 4 \
+  -target "$(uname -m)-apple-macos13.0" \
   app/macos/{CatalogueAPI,CatalogueModel,CatalogueView,Playback,PlaybackIntro,SettingsView,Subtitles,CinemaStyle,ProjectionDesign,FeaturedView,ShelfView,LibraryBrowser,PlayerControls,SeriesExperience,SeriesBrowseView,SubscriptionsView,AppDeployment,AppUpdates,GoogleAuthorization,GoogleConnectionView,YouTubeHistoryView,HistoryJournal,SeasonCalendar,SeasonEmblem,SeasonalAppIcon,SeasonalScene,EpisodeAlerts,RankedShelf,OrangeTVView,OrangeCapture}.swift \
   tests/macos/NativeSmoke.swift -o "$test_app/MacOS/native-smoke"
 codesign --force --sign - "$scratch/NativeSmoke.app"
+echo "Running the native playback tests"
 "$test_app/MacOS/native-smoke" "http://127.0.0.1:$(cat "$scratch/port")" "$CINEMA_IMPORT_TOKEN" "$@"

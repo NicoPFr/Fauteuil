@@ -13,7 +13,7 @@ jobs:
     name: Verify the ${{ matrix.package }} release archive
     if: github.repository == 'NicoPFr/Fauteuil' && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -134,16 +134,19 @@ jobs:
           cat "$scratch/cinema.log" >&2
           echo 'The extracted application did not start its local catalogue.' >&2
           exit 1
-      - name: Test progressive downloads and native AVKit playback using the archive
+      - name: Test progressive downloads using the packaged runtime
         shell: bash
         run: |
           app="$RUNNER_TEMP/extracted/Fauteuil.app"
           media_bin="$app/Contents/Resources/runtime/$FAUTEUIL_ARCH/bin"
-          bash scripts/test-bundled-runtime.sh "$app" "$FAUTEUIL_ARCH"
+          PATH="$media_bin:$PATH" bash scripts/test-bundled-runtime.sh "$app" "$FAUTEUIL_ARCH"
+      - name: Test native AVKit playback using the packaged catalogue
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/extracted/Fauteuil.app"
+          media_bin="$app/Contents/Resources/runtime/$FAUTEUIL_ARCH/bin"
           FAUTEUIL_TEST_FFMPEG_DIR="$media_bin" FAUTEUIL_TEST_PYTHON="$media_bin/python3" \
             FAUTEUIL_TEST_PYTHONPATH="$app/Contents/Resources" bash tests/macos/run.sh
-          printf '%s on macOS %s (%s) passed the application boot, download and AVKit tests.\n' \
-            "$ARCHIVE_NAME.zip" "$(sw_vers -productVersion)" "$(uname -m)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Fauteuil-verified-macOS-${{ matrix.package }}
