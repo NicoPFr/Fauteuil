@@ -49,6 +49,11 @@ jobs:
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --pattern 'Fauteuil-macOS-*.zip' --pattern 'Fauteuil-macOS-*.cdx.json' \
             --pattern 'ffmpeg-*.tar.xz' --pattern SHA256SUMS.txt
+          shopt -s nullglob
+          payload=(Fauteuil-macOS-{Apple-Silicon,Intel}.{zip,cdx.json} ffmpeg-*.tar.xz)
+          [[ ${#payload[@]} -eq 5 ]]
+          diff -u <(printf '%s\n' "${payload[@]}" | sort) \
+            <(sed -E 's/^[[:xdigit:]]{64}[[:space:]]+\*?//' SHA256SUMS.txt | sort)
           shasum -a 256 --strict --check SHA256SUMS.txt
 
           intel_sha256=$(shasum -a 256 Fauteuil-macOS-Intel.zip | cut -d ' ' -f 1)

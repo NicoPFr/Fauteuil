@@ -81,7 +81,7 @@ jobs:
           ditto -x -k "$archive" "$RUNNER_TEMP/extracted"
           app="$RUNNER_TEMP/extracted/Fauteuil.app"
           test "$(lipo -archs "$app/Contents/MacOS/Cinema")" = "$FAUTEUIL_ARCH"
-          codesign --verify --strict "$app"
+          codesign --verify --deep --strict "$app"
           test -s "$app/Contents/Resources/google-oauth-desktop.json"
           python3 scripts/generate-sbom.py "$archive" "$output/$ARCHIVE_NAME.cdx.json"
           runtime="$app/Contents/Resources/runtime/$FAUTEUIL_ARCH"
