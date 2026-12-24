@@ -35,10 +35,17 @@ mkdir -p "$stream"
   -hls_fmp4_init_filename init_%v.mp4 -hls_segment_filename "$stream/segment_%v_%06d.m4s" \
   -var_stream_map 'v:0,agroup:sound,name:video a:0,agroup:sound,language:jpn,default:yes,name:a0 a:1,agroup:sound,language:fra,default:no,name:a1' \
   -master_pl_name index.m3u8 "$stream/rendition_%v.m3u8"
+# Serve a muxed HLS example in a spare allowlisted playlist slot.
+"$ffmpeg_bin" -nostdin -loglevel error -i tests/macos/media/two-audio-tracks.mp4 \
+  -map 0:v:0 -map 0:a:0 -c copy \
+  -f hls -hls_time 2 -hls_playlist_type event -hls_segment_type fmp4 -hls_flags temp_file \
+  -hls_fmp4_init_filename init.mp4 -hls_segment_filename "$stream/segment%06d.m4s" "$stream/rendition_a3.m3u8"
 # Make the completed copy available to the same recovery route as a real download.
 "$ffmpeg_bin" -nostdin -loglevel error -i "$stream/rendition_video.m3u8" -i "$stream/rendition_a0.m3u8" \
   -i "$stream/rendition_a1.m3u8" -map 0:v -map 1:a -map 2:a -c copy \
-  -metadata:s:a:0 language=jpn -metadata:s:a:1 language=fra "$stream/../fixture.mp4"
+  -metadata:s:a:0 language=jpn -metadata:s:a:1 language=fra \
+  -disposition:a:0 default -disposition:a:1 0 "$stream/../fixture.mp4"
+printf 'WEBVTT\n\n00:00:00.000 --> 00:00:25.000\nSous-titre du fichier terminé.\n' > "$stream/../fixture.fr.vtt"
 PYTHONPATH="${FAUTEUIL_TEST_PYTHONPATH:-app}" "${FAUTEUIL_TEST_PYTHON:-python3}" - "$scratch/port" <<'PY' &
 import json
 import sys

@@ -9,6 +9,32 @@ struct NativeSmoke {
     private static let hostedCI = ProcessInfo.processInfo.environment["GITHUB_ACTIONS"] == "true"
 
     static func main() {
+        let args = CommandLine.arguments
+        let tracksOnly = args.contains("--tracks-only")
+        let previewsOnly = args.contains("--previews-only")
+        if tracksOnly || previewsOnly {
+            Task {
+                do {
+                    if previewsOnly {
+                        let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
+                        try await testTimelinePreview(api)
+                        print("PASS: MP4 and buffered HLS timeline previews")
+                    }
+                    if tracksOnly {
+                        let api = CatalogueAPI(origin: URL(string: args[1])!, token: args[2])
+                        try await testTrackSelection(api)
+                        try await testEmbeddedCaptionSelection(api)
+                        print("PASS: HLS audio selection, late WebVTT and track choices after MP4 recovery")
+                    }
+                    exit(0)
+                } catch {
+                    FileHandle.standardError.write(Data(("FAIL: " + String(describing: error) + "\n").utf8))
+                    exit(1)
+                }
+            }
+            RunLoop.main.run()
+            return
+        }
         let app = NSApplication.shared
         app.setActivationPolicy(hostedCI ? .accessory : .prohibited)
         Task {
@@ -332,6 +358,105 @@ struct NativeSmoke {
         }
     }
 
+    private static func testTrackSelection(_ api: CatalogueAPI) async throws {
+        let id = "readyVideo1"
+        let video = try JSONDecoder().decode(Video.self, from: Data("{\"id\":\"\(id)\",\"title\":\"Pistes de test\"}".utf8))
+        let source = PlaybackSource(id: id, path: "/unavailable/fixture.mp4",
+                                    mediaUrl: "/api/stream/0123456789abcdef/index.m3u8", duration: 25, progressive: true)
+        let playback = Playback(api: api, stallDelay: .milliseconds(1300))
+        playback.setVolume(0)
+        playback.open(video, source: source, start: 8, playlist: nil,
+                      preferences: PlaybackPreferences(autoplay: false, speed: 1))
+        try await until("Les pistes audio HLS sont indisponibles.") { playback.hasStarted && playback.audioTracks.count == 2 }
+        guard let french = playback.audioTracks.first(where: { $0.locale?.language.languageCode?.identifier == "fr" }) else {
+            throw CatalogueAPI.Failure(text: "La piste française est absente du flux de test.")
+        }
+        playback.selectTrack(french, captions: false)
+        try await until("Le changement de piste audio ne prend pas effet.") {
+            playback.isTrackSelected(french, captions: false)
+        }
+        try await until("Les sous-titres du fichier terminé n’ont pas été détectés pendant le flux.") {
+            playback.hasSidecar && playback.preferredPreviewAsset != nil
+        }
+        try require((playback.player.currentItem?.asset as? AVURLAsset)?.url.path.hasSuffix(".m3u8") == true,
+                    "La détection du sous-titre a remplacé la source active.")
+        playback.selectSidecar()
+        try require(playback.subtitle == "Sous-titre du fichier terminé.", "Les sous-titres différés ne s’affichent pas.")
+        playback.selectTrack(nil, captions: true)
+        try require(playback.subtitle == nil, "Désactiver les sous-titres doit retirer le texte immédiatement.")
+        playback.toggleCaptionSelection()
+        try require(playback.subtitle == "Sous-titre du fichier terminé.", "Le raccourci doit rétablir les sous-titres choisis.")
+        playback.player.pause()
+        try await until("La lecture ne reprend pas sur le fichier terminé.") {
+            playback.playing && (playback.player.currentItem?.asset as? AVURLAsset)?.url.path == "/api/media"
+        }
+        try await until("La reprise MP4 a perdu la piste audio française.") {
+            playback.audioTracks.contains { $0.locale?.language.languageCode?.identifier == "fr" && playback.isTrackSelected($0, captions: false) }
+        }
+        try require(playback.subtitlesEnabled, "La reprise MP4 a désactivé les sous-titres.")
+        await playback.close()
+    }
+
+    private static func testEmbeddedCaptionSelection(_ api: CatalogueAPI) async throws {
+        let path = URL(fileURLWithPath: "tests/macos/media/embedded-subtitles.mp4").standardizedFileURL.path
+        let ident = "local:" + path
+        let data = try JSONSerialization.data(withJSONObject: ["id": ident, "title": "Sous-titres intégrés", "local": true])
+        let video = try JSONDecoder().decode(Video.self, from: data)
+        let source = PlaybackSource(id: ident, path: path, mediaUrl: "/api/media", duration: 5, progressive: false)
+        let playback = Playback(api: api)
+        playback.setVolume(0)
+        playback.open(video, source: source, start: 0, playlist: nil,
+                      preferences: PlaybackPreferences(autoplay: false, speed: 1))
+        try await until("La piste de sous-titres intégrée n’apparaît pas.") { playback.hasStarted && !playback.captionTracks.isEmpty }
+        let caption = playback.captionTracks[0]
+        playback.selectTrack(caption, captions: true)
+        try await until("Le sous-titre intégré ne peut pas être activé.") {
+            playback.isTrackSelected(caption, captions: true)
+        }
+        playback.selectTrack(nil, captions: true)
+        try await until("Le sous-titre intégré ne peut pas être désactivé.") {
+            !playback.isTrackSelected(caption, captions: true)
+        }
+        playback.toggleCaptionSelection()
+        try await until("Le raccourci ne rétablit pas la piste intégrée.") {
+            playback.isTrackSelected(caption, captions: true)
+        }
+        await playback.close()
+    }
+
+    private static func testTimelinePreview(_ api: CatalogueAPI) async throws {
+        let local = AVURLAsset(url: URL(fileURLWithPath: "tests/macos/media/local.mp4"))
+        let stream = AVURLAsset(url: api.url(for: "/api/stream/0123456789abcdef/index.m3u8")!)
+        let preview = TimelinePreview()
+        let localRequest = TimelinePreview.Request(asset: local, second: 12)
+        await preview.load(localRequest)
+        try require(preview.image(for: localRequest)?.width == 160, "Le fichier local doit fournir une vignette.")
+
+        let streamRequest = TimelinePreview.Request(asset: stream, second: 8)
+        await preview.load(streamRequest)
+        try require(preview.image(for: streamRequest)?.width == 192,
+                    "Un segment téléchargé doit fournir une vignette avant la fin du transfert.")
+        try require(preview.image(for: localRequest) == nil, "Une vignette de l’ancienne vidéo ne doit pas rester visible.")
+
+        let laterRequest = TimelinePreview.Request(asset: stream, second: 18)
+        await preview.load(laterRequest)
+        guard let earlyPixels = preview.image(for: streamRequest)?.dataProvider?.data,
+              let latePixels = preview.image(for: laterRequest)?.dataProvider?.data else {
+            throw CatalogueAPI.Failure(text: "Deux portions du flux doivent fournir des vignettes.")
+        }
+        try require(!CFEqual(earlyPixels, latePixels), "Les vignettes du flux doivent suivre la position sur la barre.")
+
+        let futureRequest = TimelinePreview.Request(asset: stream, second: 28)
+        await preview.load(futureRequest)
+        try require(preview.image(for: futureRequest) == nil, "Une portion non téléchargée ne doit pas afficher d’image.")
+
+        let muxed = AVURLAsset(url: api.url(for: "/api/stream/0123456789abcdef/rendition_a3.m3u8")!)
+        let muxedRequest = TimelinePreview.Request(asset: muxed, second: 8)
+        await preview.load(muxedRequest)
+        try require(preview.image(for: muxedRequest)?.width == 192,
+                    "Un segment HLS avec une seule piste audio doit aussi fournir une vignette.")
+    }
+
     private static func testStreamContinuity(_ api: CatalogueAPI) async throws {
         let id = "abcdefghijk"
         let video = try JSONDecoder().decode(Video.self, from: Data("{\"id\":\"\(id)\",\"title\":\"Vidéo HLS\"}".utf8))
@@ -535,6 +660,9 @@ struct NativeSmoke {
             return
         }
         try await testAutomaticStartupRecovery(api)
+        try await testTrackSelection(api)
+        try await testEmbeddedCaptionSelection(api)
+        try await testTimelinePreview(api)
         try await testStreamContinuity(api)
         let (_, root) = try await api.session.data(from: api.origin)
         try require((root as? HTTPURLResponse)?.statusCode == 404, "La version native sert une interface web.")

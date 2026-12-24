@@ -1,6 +1,6 @@
 # Synthetic AVKit test media
 
-These two clips are synthetic fixtures under the repository’s license. The native
+These clips are synthetic fixtures under the repository’s license. The native
 tests copy the 45-second H.264 clip into the temporary catalogue and check its
 French description. They segment the 25-second clip into HLS with default Japanese
 and alternate French audio labels, and remux the same segments back into MP4 to
@@ -25,3 +25,10 @@ ffmpeg -nostdin -loglevel error -f lavfi -i testsrc2=s=192x108:r=12 \
   -c:a aac -b:a 32k -metadata:s:a:0 language=jpn -metadata:s:a:1 language=fra \
   -movflags +faststart tests/macos/media/two-audio-tracks.mp4
 ```
+
+`embedded-subtitles.mp4` uses five seconds of the local test clip and an authored
+French text cue. It tests enabling and disabling a subtitle track embedded in
+the file, independently of the WebVTT sidecar test. A development FFmpeg can
+remux it using `-t 5 -map 0:v:0 -map 1:s:0 -c:v copy -c:s mov_text
+-metadata:s:s:0 language=fra -movflags +faststart` with the local clip and a
+four-second SRT cue as inputs.

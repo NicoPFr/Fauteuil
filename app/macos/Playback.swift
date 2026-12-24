@@ -1,4 +1,5 @@
 import AVKit
+import Combine
 import SwiftUI
 
 @MainActor
@@ -32,6 +33,7 @@ final class Playback: ObservableObject {
     private var periodic: Any?
     private var completion: NSObjectProtocol?
     private var failedCompletion: NSObjectProtocol?
+    private var trackSelectionObserver: NSObjectProtocol?
     private var observation: NSKeyValueObservation?
     private var controlObservation: NSKeyValueObservation?
     private var active: Session?
@@ -57,9 +59,18 @@ final class Playback: ObservableObject {
     private var cues: [SubtitleCue] = []
     private var trackLoad: Task<Void, Never>?
     private var audioGroup: AVMediaSelectionGroup?
-    private var chosenAudioLanguage: String?
+    private var preferredAudio: AVMediaSelectionOption?
     private var captionGroup: AVMediaSelectionGroup?
+    @Published private var selectedAudio: AVMediaSelectionOption?
+    @Published private var selectedCaption: AVMediaSelectionOption?
+    private var captionPreference: CaptionPreference = .automatic
+    private var lastCaptionPreference: CaptionPreference?
     private var checkpoint: Double = 0
+
+    private enum CaptionPreference {
+        case automatic, disabled, sidecar
+        case embedded(AVMediaSelectionOption)
+    }
 
     private struct ProgressiveStart {
         let output: AVPlayerItemVideoOutput
@@ -79,6 +90,8 @@ final class Playback: ObservableObject {
     }
 
     var onNext: ((Video) -> Void)?
+    var trackPanelPresented = false
+    let dismissTrackPanel = PassthroughSubject<Void, Never>()
     var playlistID: String? { active?.playlist }
 
     init(api: CatalogueAPI, stallDelay: Duration = .seconds(8), makeStartupOutput: @escaping () -> AVPlayerItemVideoOutput = {
@@ -171,6 +184,7 @@ final class Playback: ObservableObject {
         completedSource = nil
         preferredPreviewAsset = nil
         clearFrameOutput()
+        clearTrackGroups()
         userSeek = nil
         player.pause()
         let item = AVPlayerItem(url: url)
@@ -183,6 +197,14 @@ final class Playback: ObservableObject {
         }
         player.automaticallyWaitsToMinimizeStalling = progressive
         player.replaceCurrentItem(with: item)
+        trackSelectionObserver = NotificationCenter.default.addObserver(
+            forName: AVPlayerItem.mediaSelectionDidChangeNotification, object: item, queue: .main
+        ) { [weak self, weak item] _ in
+            Task { @MainActor in
+                guard let self, let item, self.sequence == revision, self.player.currentItem === item else { return }
+                self.updateTrackSelection(for: item)
+            }
+        }
         waiting = true
         startupDeadline?.cancel()
         startupDeadline = Task { [weak self, weak item] in
@@ -212,7 +234,7 @@ final class Playback: ObservableObject {
                     self.updateTimeline(start)
                     let tracks = self.loadTracks(item, revision: revision)
                     // Set the audio rendition before seeking, including when recovering into the final file.
-                    if progressive || self.chosenAudioLanguage != nil { await tracks.value }
+                    if progressive || self.preferredAudio != nil { await tracks.value }
                     guard self.sequence == revision, self.player.currentItem === item,
                           self.interruptedItem !== item else { return }
                     // An event playlist can otherwise open at its live edge, past the first frame.
@@ -358,6 +380,10 @@ final class Playback: ObservableObject {
                       duration <= 0 || total >= duration - 2 else { return }
                 completedSource = candidate
                 preferredPreviewAsset = file
+                if !hasSidecar {
+                    // The finished download may contain a sidecar that arrived after the HLS startup.
+                    loadSidecar(path: candidate.path, revision: revision)
+                }
                 return
             }
         }
@@ -484,8 +510,27 @@ final class Playback: ObservableObject {
     }
 
     func toggleSubtitles() {
-        subtitlesEnabled.toggle()
-        updateSubtitle(at: player.currentTime().seconds)
+        if subtitlesEnabled { selectTrack(nil, captions: true) }
+        else { selectSidecar() }
+    }
+
+    func selectSidecar() {
+        guard hasSidecar else { return }
+        setCaptionPreference(.sidecar)
+    }
+
+    func toggleCaptionSelection() {
+        if subtitlesEnabled || selectedCaption != nil {
+            if let selectedCaption, !subtitlesEnabled { lastCaptionPreference = .embedded(selectedCaption) }
+            setCaptionPreference(.disabled)
+        } else if case .embedded(let previous)? = lastCaptionPreference,
+                  let captionGroup, let option = matchingTrack(previous, in: captionGroup) {
+            setCaptionPreference(.embedded(option))
+        } else if hasSidecar {
+            selectSidecar()
+        } else if let option = captionGroup?.defaultOption ?? captionTracks.first {
+            setCaptionPreference(.embedded(option))
+        }
     }
 
     func togglePlayback() { setPlaying(!wantsPlayback) }
@@ -557,37 +602,108 @@ final class Playback: ObservableObject {
             audioTracks = audible?.options ?? []
             captionTracks = legible?.options ?? []
             if let audible, audible.options.count > 1 {
-                let choice = chosenAudioLanguage.flatMap { language in
-                    audible.options.first { $0.extendedLanguageTag == language }
-                }
+                let choice = preferredAudio.flatMap { matchingTrack($0, in: audible) }
                 if let option = choice ?? audible.defaultOption,
                    item.currentMediaSelection.selectedMediaOption(in: audible) != option { item.select(option, in: audible) }
             }
+            applyCaptionPreference(to: item)
+            updateTrackSelection(for: item)
         }
         trackLoad = task
         return task
     }
 
     func isTrackSelected(_ track: AVMediaSelectionOption, captions: Bool) -> Bool {
-        guard let group = captions ? captionGroup : audioGroup else { return false }
-        return player.currentItem?.currentMediaSelection.selectedMediaOption(in: group) == track
+        (captions ? selectedCaption : selectedAudio) == track
     }
 
     func selectTrack(_ track: AVMediaSelectionOption?, captions: Bool) {
-        guard let group = captions ? captionGroup : audioGroup else { return }
-        if captions && track != nil && subtitlesEnabled { toggleSubtitles() }
-        if !captions { chosenAudioLanguage = track?.extendedLanguageTag }
-        player.currentItem?.select(track, in: group)
-        objectWillChange.send()
+        if captions {
+            if let track, captionGroup?.options.contains(track) != true { return }
+            setCaptionPreference(track.map(CaptionPreference.embedded) ?? .disabled)
+        } else {
+            guard let item = player.currentItem, let group = audioGroup, let track,
+                  group.options.contains(track) else { return }
+            preferredAudio = track
+            item.select(track, in: group)
+            updateTrackSelection(for: item)
+        }
     }
 
-    private func loadSidecar(path: String, revision: UUID, progressive: Bool = false) {
-        subtitleLoad?.cancel()
+    private func setCaptionPreference(_ preference: CaptionPreference) {
+        captionPreference = preference
+        switch preference {
+        case .embedded, .sidecar: lastCaptionPreference = preference
+        default: break
+        }
+        if let item = player.currentItem {
+            applyCaptionPreference(to: item)
+            updateTrackSelection(for: item)
+            updateSubtitle(at: item.currentTime().seconds)
+        }
+    }
+
+    private func applyCaptionPreference(to item: AVPlayerItem) {
+        switch captionPreference {
+        case .automatic:
+            subtitlesEnabled = false
+        case .disabled:
+            subtitlesEnabled = false
+            if let captionGroup { item.select(nil, in: captionGroup) }
+        case .sidecar:
+            if let captionGroup { item.select(nil, in: captionGroup) }
+            subtitlesEnabled = hasSidecar
+        case .embedded(let previous):
+            subtitlesEnabled = false
+            if let captionGroup { item.select(matchingTrack(previous, in: captionGroup), in: captionGroup) }
+        }
+    }
+
+    private func updateTrackSelection(for item: AVPlayerItem) {
+        let current = item.currentMediaSelection
+        let audible = audioGroup.flatMap { current.selectedMediaOption(in: $0) }
+        let legible = captionGroup.flatMap { current.selectedMediaOption(in: $0) }
+        if selectedAudio != audible { selectedAudio = audible }
+        if selectedCaption != legible { selectedCaption = legible }
+    }
+
+    private func matchingTrack(_ previous: AVMediaSelectionOption, in group: AVMediaSelectionGroup) -> AVMediaSelectionOption? {
+        if let same = group.options.first(where: { $0 == previous }) { return same }
+        func language(_ option: AVMediaSelectionOption) -> String? {
+            guard let tag = option.extendedLanguageTag ?? option.locale?.identifier else { return nil }
+            let canonical = Locale(identifier: tag).identifier(.bcp47)
+            return canonical == "und" ? nil : canonical
+        }
+        let tag = language(previous)
+        let roles: [AVMediaCharacteristic] = [.describesVideoForAccessibility,
+                                               .transcribesSpokenDialogForAccessibility,
+                                               .describesMusicAndSoundForAccessibility,
+                                               .containsOnlyForcedSubtitles]
+        let candidates = group.options.filter { option in
+            language(option) == tag && roles.allSatisfy {
+                previous.hasMediaCharacteristic($0) == option.hasMediaCharacteristic($0)
+            }
+        }
+        let named = candidates.filter { $0.displayName == previous.displayName }
+        if named.count == 1 { return named.first }
+        if tag != nil, candidates.count == 1 { return candidates.first }
+        return nil
+    }
+
+    private func clearTrackGroups() {
         trackLoad?.cancel()
+        if let trackSelectionObserver { NotificationCenter.default.removeObserver(trackSelectionObserver) }
+        trackSelectionObserver = nil
+        selectedAudio = nil
+        selectedCaption = nil
         audioGroup = nil
         captionGroup = nil
         audioTracks = []
         captionTracks = []
+    }
+
+    private func loadSidecar(path: String, revision: UUID, progressive: Bool = false) {
+        subtitleLoad?.cancel()
         var parts = URLComponents(url: api.origin.appendingPathComponent("api/subtitle"), resolvingAgainstBaseURL: false)!
         parts.queryItems = [URLQueryItem(name: "path", value: path)]
         parts.percentEncodedQuery = parts.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
@@ -595,7 +711,7 @@ final class Playback: ObservableObject {
         var request = URLRequest(url: url)
         request.setValue(api.token, forHTTPHeaderField: "X-Cinema-Import")
         subtitleLoad = Task {
-            for delay in progressive ? [0, 1, 3, 8] : [0] {
+            for delay in progressive ? [0, 1, 3, 8, 12] : [0] {
                 if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
                 guard sequence == revision, !Task.isCancelled else { return }
                 guard let (data, response) = try? await api.session.data(for: request),
@@ -604,7 +720,11 @@ final class Playback: ObservableObject {
                       let vtt = String(data: data, encoding: .utf8) else { continue }
                 cues = SubtitleCue.parse(vtt)
                 hasSidecar = !cues.isEmpty
-                if hasSidecar { return }
+                if hasSidecar {
+                    if case .sidecar = captionPreference { subtitlesEnabled = true }
+                    updateSubtitle(at: player.currentTime().seconds)
+                    return
+                }
             }
         }
     }
@@ -682,12 +802,11 @@ final class Playback: ObservableObject {
         stallWatch = nil
         userSeek = nil
         retriedHTTPItem = false
-        trackLoad?.cancel()
-        chosenAudioLanguage = nil
-        audioGroup = nil
-        captionGroup = nil
-        audioTracks = []
-        captionTracks = []
+        clearTrackGroups()
+        trackPanelPresented = false
+        preferredAudio = nil
+        captionPreference = .automatic
+        lastCaptionPreference = nil
         stopAutoplay()
         endingLookup?.cancel()
         endingLookup = nil

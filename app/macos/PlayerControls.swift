@@ -11,7 +11,13 @@ enum PlayerKeyboard {
               !(window.firstResponder is NSTextView),
               event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return false }
 
-        switch event.charactersIgnoringModifiers?.lowercased() {
+        let key = event.charactersIgnoringModifiers?.lowercased()
+        if model.playback.trackPanelPresented {
+            guard key == "\u{1B}" else { return false }
+            model.playback.dismissTrackPanel.send(())
+            return true
+        }
+        switch key {
         case " ":
             if !event.isARepeat { model.playback.togglePlayback() }
         case "\u{F702}", "\u{F703}":
@@ -19,6 +25,18 @@ enum PlayerKeyboard {
                 let offset = event.charactersIgnoringModifiers == "\u{F702}" ? -10.0 : 10.0
                 Task { await model.playback.seek(model.playback.position + offset) }
             }
+        case "a":
+            guard model.playback.audioTracks.count > 1 else { return false }
+            if !event.isARepeat {
+                let audio = model.playback.audioTracks
+                let selected = audio.firstIndex { model.playback.isTrackSelected($0, captions: false) } ?? -1
+                model.playback.selectTrack(audio[(selected + 1) % audio.count], captions: false)
+            }
+        case "c":
+            guard model.playback.hasSidecar || !model.playback.captionTracks.isEmpty else { return false }
+            if !event.isARepeat { model.playback.toggleCaptionSelection() }
+        case "m":
+            if !event.isARepeat { model.playback.toggleMute() }
         case "f":
             if !event.isARepeat && !model.fullScreenTransitioning { model.toggleFullScreen?() }
         case "\u{1B}":
@@ -236,7 +254,13 @@ struct PlayerControls: View {
     @State private var dragging = false
     @State private var hoverFraction: CGFloat?
     @State private var showsRemainingTime = false
+    @State private var volumeEditing = false
+    @State private var pointerOverControls = false
+    @State private var showsTracks = false
     @StateObject private var timelinePreview = TimelinePreview()
+
+    private var holdsControls: Bool { pointerOverControls || hoverFraction != nil || dragging || volumeEditing || showsTracks }
+    private var hasTrackChoices: Bool { playback.hasSidecar || !playback.captionTracks.isEmpty || playback.audioTracks.count > 1 }
 
     var body: some View {
         VStack(spacing: 6) {
@@ -265,9 +289,9 @@ struct PlayerControls: View {
                 iconButton(playback.muted ? "Rétablir le son" : "Couper le son",
                            playback.muted || playback.volume == 0 ? "speaker.slash" : "speaker.wave.2", action: playback.toggleMute)
                 Slider(value: Binding(get: { playback.muted ? 0 : playback.volume }, set: playback.setVolume),
-                       onEditingChanged: onEditingChanged)
+                       onEditingChanged: { volumeEditing = $0 })
                     .frame(width: 64).accessibilityLabel("Volume")
-                if playback.hasSidecar || !playback.captionTracks.isEmpty || playback.audioTracks.count > 1 {
+                if hasTrackChoices {
                     tracks
                 }
                 iconButton(fullScreen ? "Quitter le plein écran" : "Plein écran",
@@ -284,11 +308,21 @@ struct PlayerControls: View {
             RoundedRectangle(cornerRadius: 16).strokeBorder(CinemaPalette.frame).allowsHitTesting(false)
         }
         .shadow(color: .black.opacity(0.35), radius: 15, y: 4)
+        .onHover { pointerOverControls = $0 }
+        .onChange(of: holdsControls, perform: onEditingChanged)
+        .onChange(of: fullScreen) { _ in setTracksPresented(false) }
+        .onChange(of: hasTrackChoices) { available in
+            if !available { setTracksPresented(false) }
+        }
+        .onReceive(playback.dismissTrackPanel) { _ in setTracksPresented(false) }
         .onDisappear {
-            if hoverFraction != nil || dragging { onEditingChanged(false) }
+            onEditingChanged(false)
             hoverFraction = nil
+            pointerOverControls = false
             scrub = nil
             dragging = false
+            volumeEditing = false
+            setTracksPresented(false)
         }
     }
 
@@ -310,8 +344,8 @@ struct PlayerControls: View {
     private func timeline(width: CGFloat) -> some View {
         let duration = max(1, playback.duration)
         let enabled = playback.seekLimit > 0 && !playback.finished
-        let hoverTime = hoverFraction.map { min(Double($0) * duration, playback.seekLimit) }
-        let seconds = enabled ? (dragging ? scrub ?? hoverTime : hoverTime) : nil
+        let hoverTime = hoverFraction.map { Double($0) * duration }
+        let seconds = enabled && !showsTracks ? (dragging ? scrub ?? hoverTime : hoverTime) : nil
         let request = seconds.flatMap { previewRequest(at: $0, duration: duration) }
 
         return Slider(value: Binding(get: { min(duration, scrub ?? playback.position) }, set: changePosition),
@@ -319,15 +353,8 @@ struct PlayerControls: View {
             .accessibilityLabel("Position de lecture")
             .accessibilityValue(timeLabel(scrub ?? playback.position))
             .disabled(!enabled)
-            .onContinuousHover { phase in
-                switch phase {
-                case .active(let point) where enabled && width > 0:
-                    if hoverFraction == nil { onEditingChanged(true) }
-                    hoverFraction = min(1, max(0, point.x / width))
-                default:
-                    if hoverFraction != nil && !dragging { onEditingChanged(false) }
-                    hoverFraction = nil
-                }
+            .background {
+                TimelinePointerTracking { hoverFraction = enabled ? $0 : nil }
             }
             .overlay(alignment: .topLeading) {
                 if let seconds, width > 0 {
@@ -342,11 +369,8 @@ struct PlayerControls: View {
     }
 
     private func previewRequest(at seconds: Double, duration: Double) -> TimelinePreview.Request? {
-        // The progressive playlist has no I-frame rendition. Use its finished
-        // file when available, while leaving the playing item untouched.
-        guard seconds.isFinite, duration.isFinite,
-              let asset = playback.preferredPreviewAsset ?? (playback.player.currentItem?.asset as? AVURLAsset),
-              asset.url.pathExtension.lowercased() != "m3u8" else { return nil }
+        guard seconds.isFinite, duration.isFinite, seconds <= playback.seekLimit,
+              let asset = playback.preferredPreviewAsset ?? (playback.player.currentItem?.asset as? AVURLAsset) else { return nil }
         let sample = Int(min(864_000, max(0, min(seconds, duration - 0.2))) / 2) * 2
         return TimelinePreview.Request(asset: asset, second: sample)
     }
@@ -377,46 +401,19 @@ struct PlayerControls: View {
     }
 
     private var tracks: some View {
-        Menu {
-            if playback.audioTracks.count > 1 {
-                Section("Pistes audio") {
-                    ForEach(playback.audioTracks.indices, id: \.self) { index in
-                        track(playback.audioTracks[index], captions: false)
-                    }
-                }
-            }
-            if playback.hasSidecar || !playback.captionTracks.isEmpty {
-                Section("Sous-titres") {
-                    Button {
-                        if playback.subtitlesEnabled { playback.toggleSubtitles() }
-                        playback.selectTrack(nil, captions: true)
-                    } label: {
-                        let enabled = playback.subtitlesEnabled || playback.captionTracks.contains { playback.isTrackSelected($0, captions: true) }
-                        Label("Désactivés", systemImage: enabled ? "circle" : "checkmark")
-                    }
-                    if playback.hasSidecar {
-                        Button {
-                            playback.selectTrack(nil, captions: true)
-                            if !playback.subtitlesEnabled { playback.toggleSubtitles() }
-                        } label: { Label("Sous-titres du fichier", systemImage: playback.subtitlesEnabled ? "checkmark" : "circle") }
-                    }
-                    ForEach(playback.captionTracks.indices, id: \.self) { index in
-                        track(playback.captionTracks[index], captions: true)
-                    }
-                }
-            }
-        } label: {
-            Label("Audio et sous-titres", systemImage: playback.audioTracks.count > 1 ? "waveform" : "captions.bubble")
-                .labelStyle(.iconOnly)
+        iconButton("Audio et sous-titres", playback.audioTracks.count > 1 ? "waveform" : "captions.bubble") {
+            setTracksPresented(!showsTracks)
         }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help("Audio et sous-titres")
+        .popover(isPresented: Binding(get: { showsTracks }, set: setTracksPresented),
+                 attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
+            PlayerTracksPanel(playback: playback)
+                .onExitCommand { setTracksPresented(false) }
+        }
     }
 
-    private func track(_ option: AVMediaSelectionOption, captions: Bool) -> some View {
-        Button { playback.selectTrack(option, captions: captions) } label: {
-            Label(option.displayName, systemImage: playback.isTrackSelected(option, captions: captions) ? "checkmark" : "circle")
-        }
+    private func setTracksPresented(_ presented: Bool) {
+        showsTracks = presented
+        playback.trackPanelPresented = presented
     }
 
     private func skip(_ delta: Double) {
@@ -425,7 +422,6 @@ struct PlayerControls: View {
 
     private func editPosition(_ editing: Bool) {
         dragging = editing
-        onEditingChanged(editing || hoverFraction != nil)
         if !editing, let target = scrub { commitPosition(target) }
     }
 
@@ -458,15 +454,120 @@ struct PlayerControls: View {
     }
 }
 
+private struct PlayerTracksPanel: View {
+    @ObservedObject var playback: Playback
+
+    private var showsAudio: Bool { playback.audioTracks.count > 1 }
+    private var showsCaptions: Bool { playback.hasSidecar || !playback.captionTracks.isEmpty }
+    private var captionRows: Int { showsCaptions ? 1 + (playback.hasSidecar ? 1 : 0) + playback.captionTracks.count : 0 }
+    private var panelHeight: CGFloat {
+        let audioHeight = showsAudio ? 25 + playback.audioTracks.count * 34 : 0
+        let captionHeight = showsCaptions ? 25 + captionRows * 34 : 0
+        return min(330, CGFloat(audioHeight + captionHeight + 20))
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if showsAudio {
+                    heading("Pistes audio")
+                    ForEach(playback.audioTracks.indices, id: \.self) { index in
+                        track(playback.audioTracks[index], captions: false)
+                    }
+                }
+                if showsCaptions {
+                    heading("Sous-titres")
+                    let enabled = playback.subtitlesEnabled || playback.captionTracks.contains { playback.isTrackSelected($0, captions: true) }
+                    choice("Désactivés", selected: !enabled) { playback.selectTrack(nil, captions: true) }
+                    if playback.hasSidecar {
+                        choice("Sous-titres du fichier", selected: playback.subtitlesEnabled, action: playback.selectSidecar)
+                    }
+                    ForEach(playback.captionTracks.indices, id: \.self) { index in
+                        track(playback.captionTracks[index], captions: true)
+                    }
+                }
+            }
+            .padding(10)
+        }
+        .frame(width: 290, height: panelHeight)
+        .accessibilityLabel("Audio et sous-titres")
+    }
+
+    private func heading(_ title: String) -> some View {
+        Text(title).font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
+            .padding(.leading, 7)
+            .frame(height: 25)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private func track(_ option: AVMediaSelectionOption, captions: Bool) -> some View {
+        choice(option.displayName, selected: playback.isTrackSelected(option, captions: captions)) {
+            playback.selectTrack(option, captions: captions)
+        }
+    }
+
+    private func choice(_ label: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: selected ? "checkmark" : "circle")
+                    .frame(width: 14)
+                    .accessibilityHidden(true)
+                Text(label).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(selected ? CinemaPalette.copper : CinemaPalette.light)
+            .padding(.horizontal, 7)
+            .frame(height: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct TimelinePointerTracking: NSViewRepresentable {
+    let update: (CGFloat?) -> Void
+
+    func makeNSView(context: Context) -> TimelinePointerView { TimelinePointerView() }
+
+    func updateNSView(_ view: TimelinePointerView, context: Context) { view.update = update }
+}
+
 @MainActor
-private final class TimelinePreview: ObservableObject {
+private final class TimelinePointerView: NSView {
+    var update: ((CGFloat?) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas { removeTrackingArea(area) }
+        addTrackingArea(NSTrackingArea(rect: .zero,
+                                      options: [.inVisibleRect, .activeInKeyWindow, .mouseEnteredAndExited, .mouseMoved],
+                                      owner: self, userInfo: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+
+    override func mouseMoved(with event: NSEvent) {
+        guard bounds.width > 0 else { return }
+        let point = convert(event.locationInWindow, from: nil)
+        update?(bounds.contains(point) ? min(1, max(0, (point.x - bounds.minX) / bounds.width)) : nil)
+    }
+
+    override func mouseExited(with event: NSEvent) { update?(nil) }
+}
+
+@MainActor
+final class TimelinePreview: ObservableObject {
     struct Request {
         struct Key: Equatable {
             let asset: ObjectIdentifier
             let second: Int
         }
 
-        let asset: AVAsset
+        let asset: AVURLAsset
         let second: Int
         var key: Key { Key(asset: ObjectIdentifier(asset), second: second) }
     }
@@ -492,24 +593,122 @@ private final class TimelinePreview: ObservableObject {
             // The view cancels this task as the pointer crosses sampled times.
             try await Task.sleep(for: .milliseconds(90))
             try Task.checkCancellation()
-            let generator = AVAssetImageGenerator(asset: request.asset)
-            generator.appliesPreferredTrackTransform = true
-            generator.maximumSize = CGSize(width: 320, height: 180)
-            let tolerance = CMTime(seconds: 0.6, preferredTimescale: 600)
-            generator.requestedTimeToleranceBefore = tolerance
-            generator.requestedTimeToleranceAfter = tolerance
-            let time = CMTime(seconds: Double(request.second), preferredTimescale: 600)
-            let result = try await withTaskCancellationHandler {
-                try await generator.image(at: time)
-            } onCancel: {
-                generator.cancelAllCGImageGeneration()
-            }
+            let image = try await Self.frame(for: request)
             guard !Task.isCancelled, asset === request.asset else { return }
             if order.count == 32 { frames.removeValue(forKey: order.removeFirst()) }
             order.append(request.second)
-            frames[request.second] = result.image
+            frames[request.second] = image
         } catch {
             // The timestamp remains available if a frame cannot be decoded.
         }
+    }
+
+    private static func frame(for request: Request) async throws -> CGImage {
+        if request.asset.url.pathExtension.lowercased() == "m3u8" {
+            return try await TimelineStream.frame(at: Double(request.second), playlist: request.asset.url)
+        }
+        return try await TimelineStream.image(from: request.asset, at: Double(request.second))
+    }
+
+}
+
+
+// Progressive playback serves fragmented MP4 from the local catalogue. Decode
+// only the init file and the cached segment under the pointer, without seeking
+// or restarting the playing item.
+private enum TimelineStream {
+    private struct Segment {
+        let name: String
+        let initialization: String
+        let elapsed: Double
+    }
+
+    private final class LocalSessionDelegate: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.timeoutIntervalForRequest = 2
+        config.timeoutIntervalForResource = 3
+        return URLSession(configuration: config, delegate: LocalSessionDelegate(), delegateQueue: nil)
+    }()
+
+    static func frame(at second: Double, playlist: URL) async throws -> CGImage {
+        guard playlist.scheme == "http", playlist.host == "127.0.0.1",
+              playlist.path.hasPrefix("/api/stream/") else { throw URLError(.unsupportedURL) }
+
+        let manifest = try await text(at: playlist)
+        let videoRendition = manifest.split(whereSeparator: \.isNewline).contains("rendition_video.m3u8")
+        let streams = videoRendition ? try await text(at: sibling("rendition_video.m3u8", of: playlist)) : manifest
+        guard let segment = segment(at: second, in: streams) else { throw URLError(.resourceUnavailable) }
+
+        async let initialization = data(at: sibling(segment.initialization, of: playlist), limit: 256 * 1024)
+        async let contents = data(at: sibling(segment.name, of: playlist), limit: 24 * 1024 * 1024)
+        let (header, bytes) = try await (initialization, contents)
+        try Task.checkCancellation()
+        let temporary = FileManager.default.temporaryDirectory
+            .appendingPathComponent("fauteuil-preview-" + UUID().uuidString + ".mp4")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        var fragment = header
+        fragment.append(bytes)
+        try fragment.write(to: temporary)
+        return try await image(from: AVURLAsset(url: temporary), at: segment.elapsed)
+    }
+
+    static func image(from asset: AVURLAsset, at seconds: Double) async throws -> CGImage {
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 320, height: 180)
+        // These are preview tiles. Let AVFoundation return a nearby frame
+        // without requiring a precise seek or a full group of pictures decode.
+        generator.requestedTimeToleranceBefore = CMTime(seconds: 1.0, preferredTimescale: 600)
+        generator.requestedTimeToleranceAfter = CMTime(seconds: 1.0, preferredTimescale: 600)
+        let time = CMTime(seconds: seconds, preferredTimescale: 600)
+        return try await withTaskCancellationHandler {
+            try await generator.image(at: time).image
+        } onCancel: {
+            generator.cancelAllCGImageGeneration()
+        }
+    }
+
+    private static func segment(at second: Double, in manifest: String) -> Segment? {
+        var initialization: String?
+        var duration = 0.0
+        var start = 0.0
+        for line in manifest.split(whereSeparator: \.isNewline) {
+            if line.hasPrefix("#EXT-X-MAP:URI=\""), line.hasSuffix("\"") {
+                let name = String(line.dropFirst(16).dropLast())
+                if name == "init.mp4" || name == "init_video.mp4" { initialization = name }
+            } else if line.hasPrefix("#EXTINF:") {
+                let length = Double(line.dropFirst(8).prefix { $0 != "," }) ?? 0
+                duration = length.isFinite && length > 0 ? length : 0
+            } else if !line.hasPrefix("#"), duration > 0 {
+                if let initialization, second >= start && second < start + duration,
+                   line.range(of: #"^segment(?:_video_)?[0-9]{6}\.m4s$"#, options: .regularExpression) != nil {
+                    return Segment(name: String(line), initialization: initialization, elapsed: second - start)
+                }
+                start += duration
+                duration = 0
+            }
+        }
+        return nil
+    }
+
+    private static func sibling(_ name: String, of url: URL) -> URL {
+        url.deletingLastPathComponent().appendingPathComponent(name)
+    }
+
+    private static func text(at url: URL) async throws -> String {
+        String(decoding: try await data(at: url, limit: 2 * 1024 * 1024), as: UTF8.self)
+    }
+
+    private static func data(at url: URL, limit: Int) async throws -> Data {
+        let (data, response) = try await session.data(from: url)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url == url, data.count <= limit else { throw URLError(.badServerResponse) }
+        return data
     }
 }

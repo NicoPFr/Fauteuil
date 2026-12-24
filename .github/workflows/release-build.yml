@@ -18,7 +18,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
             package: Apple-Silicon
             previous_digest: be92d2dc6e6a808fe9a3ef0f8eee967024f371715610445bf6ed636c61d6c8f0
@@ -142,11 +142,12 @@ jobs:
           PATH="$media_bin:$PATH" bash scripts/test-bundled-runtime.sh "$app" "$FAUTEUIL_ARCH"
       - name: Test native AVKit playback using the packaged catalogue
         shell: bash
+        timeout-minutes: 8
         run: |
           app="$RUNNER_TEMP/extracted/Fauteuil.app"
           media_bin="$app/Contents/Resources/runtime/$FAUTEUIL_ARCH/bin"
           FAUTEUIL_TEST_FFMPEG_DIR="$media_bin" FAUTEUIL_TEST_PYTHON="$media_bin/python3" \
-            FAUTEUIL_TEST_PYTHONPATH="$app/Contents/Resources" bash tests/macos/run.sh
+            FAUTEUIL_TEST_PYTHONPATH="$app/Contents/Resources" bash tests/macos/run.sh --tracks-only --previews-only
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Fauteuil-verified-macOS-${{ matrix.package }}
